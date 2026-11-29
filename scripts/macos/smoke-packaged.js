@@ -10,6 +10,7 @@ const { createHash } = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { verifyWorkspace } = require('../workspace-ui-checks');
+const { plainText } = require('../../src/renderer/rich-text');
 const { freePort } = require('../../src/transcription/worker');
 const run = promisify(execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -259,7 +260,7 @@ async function main() {
     const chunks = await api('window.qaChunks'); assert.ok(chunks.length > 0);
     const displayed = await until(async () => {
       const text = await panel.evaluate("document.getElementById('guidance').textContent");
-      return text.trim() === require('../../src/renderer/rich-text').plainText(answer.guidance) ? text : null;
+      return text.trim() === plainText(answer.guidance) ? text : null;
     });
     const transcript = await panel.evaluate("document.getElementById('transcript').textContent"); checkWords(transcript);
     const protection = await api('window.go1.captureProtectionInfo()'); assert.equal(protection.allApplied, true);
@@ -295,8 +296,9 @@ async function main() {
     panel = await connect(await until(async () => (await targets()).find(t => t.url.endsWith('/companion.html'))));
     const retained = await until(async () => {
       const value = await panel.evaluate("({transcript:document.getElementById('transcript').textContent, guidance:document.getElementById('guidance').textContent})");
-      return value.guidance.trim() === report.guidance ? value : null;
+      return value.guidance.trim() ? value : null;
     });
+    assert.equal(retained.guidance.trim(), plainText(report.guidance), 'Reopened companion must retain the complete rendered answer');
     checkWords(retained.transcript); return retained;
   });
   const completed = await record('Stop flushes transcript and removes companion', async () => {
