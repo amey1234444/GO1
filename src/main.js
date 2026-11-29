@@ -21,7 +21,12 @@ const { analysePractice } = require('./practice/feedback');
 const { prepareReview, reviewAllowed } = require('./practice/review-policy');
 const { normalizeProfile, DEFAULT_PROFILE, validateTranscript } = require('./practice/session');
 const { localModelStatus, generatePracticeFeedback } = require('./practice/local-coach');
-const { generateLiveGuidance } = require('./practice/live-assist');
+const { CloudClient } = require('./practice/cloud-client');
+const { buildFeedbackMessages } = require('./practice/session');
+const cloudClient = new CloudClient();
+let aiMode = 'local';
+let cloudLoginController;
+const { generateLiveGuidance, buildGuidanceMessages } = require('./practice/live-assist');
 const { freshCompanionState, updateTranscript, updateQuestion, addGuidance, opacityFromInput } = require('./companion/state');
 const { companionBounds, companionPreferences } = require('./companion/layout');
 
@@ -225,6 +230,7 @@ function activatePresentationPrivacy(source = 'button') {
   if (reviewWindow && !reviewWindow.isDestroyed()) reviewWindow.close();
   reviewWindow = null;
   displayPermissionUntil = 0;
+  cloudLoginController?.abort();
   cancelPrivateProcessing({ activeController, liveController, liveSession });
   liveSession = null;
   liveController = null;
@@ -245,7 +251,7 @@ const modelDirectory = () => path.join(app.getPath('userData'), 'models');
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 let settingsWrite = Promise.resolve();
 function saveSettings() {
-  const settings = JSON.stringify({ selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
+  const settings = JSON.stringify({ aiMode, selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
     companion: { compact: companionCompact, surfaceOpacity: companionOpacity, bounds: companionPlacement } });
   settingsWrite = settingsWrite.catch(() => {}).then(async () => {
     const file = configPath();
@@ -266,6 +272,7 @@ function getWorker() {
 function resetWorker() { worker?.close(); worker = null; }
 
 function closeWorkspaceSession() {
+  cloudLoginController?.abort();
   // Invalidate pending startup before aborting work; macOS can reopen this workspace.
   liveStarting = null;
   screenshotController?.abort();
@@ -314,6 +321,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   try {
     const prefs = JSON.parse(await fs.readFile(configPath(), 'utf8'));
     if (Object.prototype.hasOwnProperty.call(MODEL_CATALOG, prefs.selectedModel) && prefs.selectedModel !== 'silero') selectedModel = prefs.selectedModel;
+    if (prefs.aiMode === 'cloud') aiMode = 'cloud';
     if (typeof prefs.captureProtection === 'boolean') contentProtection.setEnabled(prefs.captureProtection);
     if (typeof prefs.hideDockDuringLive === 'boolean') liveDock.enabled = prefs.hideDockDuringLive;
     const saved = companionPreferences(prefs.companion);
@@ -645,6 +653,34 @@ ipcMain.handle('go1:review-open', async (event, result) => {
   return true;
 });
 
+// A device session is kept in main-process memory only. Provider API keys remain on the server.
+ipcMain.handle('go1:cloud-status', async event => {
+  onlyApp(event); const ticket=privacyGate.ticket(); const status=await cloudClient.status(); privacyGate.validate(ticket); return {...status,mode:aiMode};
+});
+ipcMain.handle('go1:cloud-login', async (event,input={}) => {
+  onlyApp(event); const ticket=privacyGate.ticket();
+  if (cloudLoginController || liveSession || liveStarting || activeController || assistController || coachController || screenshotController) throw new Error('Finish current processing before signing in.');
+  const controller=new AbortController();cloudLoginController=controller;
+  const timeout=setTimeout(()=>controller.abort(new Error('Sign-in timed out.')),15000);
+  try { await cloudClient.login(input.username,input.password,controller.signal); privacyGate.validate(ticket);aiMode='cloud';await saveSettings();return {signedIn:true,mode:aiMode}; }
+  catch(error){cloudClient.signOut();throw error;}
+  finally{clearTimeout(timeout);if(cloudLoginController===controller)cloudLoginController=null;}
+});
+ipcMain.handle('go1:cloud-mode', async (event,mode) => {
+  onlyApp(event);privacyGate.assertAllowed();
+  if(!['local','cloud','signout'].includes(mode))throw new Error('Invalid AI mode.');
+  if(liveSession||liveStarting||activeController||assistController||coachController||screenshotController||cloudLoginController)throw new Error('Finish current processing before changing AI mode.');
+  if(mode==='signout')cloudClient.signOut();else aiMode=mode;
+  await saveSettings();return {mode:aiMode};
+});
+async function generateConfiguredGuidance(options){
+  if(aiMode==='local')return generateLiveGuidance(options);
+  const messages=options.imageBase64
+    ? [{role:'system',content:'Read the reviewed practice image. Explain uncertainty and unreadable portions; do not invent missing text.'},{role:'user',content:options.question}]
+    : buildGuidanceMessages(options.profile,options.question,options.context,options.materials);
+  return cloudClient.generate({...options,messages});
+}
+
 // Workspace data never accepts filesystem paths from the renderer.
 ipcMain.handle('go1:workspace-list', async event => {
   onlyApp(event); const ticket = privacyGate.ticket();
@@ -678,7 +714,8 @@ ipcMain.handle('go1:coach-status', async event => {
   onlyApp(event);
   privacyGate.assertAllowed();
   const ticket = privacyGate.ticket();
-  const status = await localModelStatus();
+  const cloud=aiMode==='cloud' ? await cloudClient.status() : null;
+  const status = cloud ? {online:cloud.signedIn&&cloud.enabled,models:cloud.model?[cloud.model]:[],cloud:true,message:cloud.signedIn?(cloud.enabled?'Cloud AI configured: '+cloud.provider+' / '+cloud.model:'Administrator has not enabled cloud AI yet.'):'Sign in under Settings → Cloud AI.'} : await localModelStatus();
   privacyGate.validate(ticket);
   return status;
 });
@@ -691,7 +728,7 @@ ipcMain.handle('go1:coach-feedback', async (event, transcript) => {
   coachController = controller;
   const id = randomUUID();
   try {
-    const feedback = await generatePracticeFeedback({
+    const feedback = await (aiMode==='cloud' ? options=>cloudClient.generate({...options,messages:buildFeedbackMessages(options.profile,options.transcript)}) : generatePracticeFeedback)({
       profile: practiceProfile,
       transcript: text,
       signal: controller.signal,
@@ -731,7 +768,7 @@ async function generateSessionGuidance({ question, context } = {}) {
   publishProtection();
   const id = randomUUID();
   if (companionState) {
-    companionState = { ...updateQuestion(companionState, question), guidance: '', status: 'Generating local talking points...' };
+    companionState = { ...updateQuestion(companionState, question), guidance: '', status: aiMode==='cloud' ? 'Generating cloud talking points...' : 'Generating local talking points...' };
     publishCompanion();
   }
   try {
@@ -739,7 +776,7 @@ async function generateSessionGuidance({ question, context } = {}) {
     privacyGate.validate(ticket);
     controller.signal.throwIfAborted();
     const materials = retrieveMaterials(workspace.materials, practiceProfile.materialIds || [], question);
-    const guidance = await generateLiveGuidance({
+    const guidance = await generateConfiguredGuidance({
       profile: practiceProfile, question, context, materials,
       signal: controller.signal,
       onChunk: delta => {
@@ -816,12 +853,13 @@ ipcMain.handle('go1:image-assist', async (event,payload={}) => {
   if (payload.permitted!==true) throw new Error('Confirm that image analysis is permitted.');
   if (typeof payload.requestId!=='string' || !/^[a-zA-Z0-9-]{1,64}$/.test(payload.requestId)) throw new Error('Invalid image request.');
   if (screenshotController) throw new Error('Image analysis is already running.');
-  const profile=normalizeProfile({...practiceProfile,mode:'coding',model:payload.model});
+  if(typeof payload.question!=='string'||payload.question.trim().length<4||payload.question.length>2000)throw new Error('Provide a question between 4 and 2000 characters.');
+  const profile=normalizeProfile({...practiceProfile,mode:'coding',model:aiMode==='cloud'?practiceProfile.model:payload.model});
   const image=decodePracticeImage(nativeImage,payload.dataUrl);
   const controller=new AbortController();screenshotController=controller;
   const epoch=privacyGate.snapshot().epoch;
   try {
-    const result=await generateLiveGuidance({profile,question:payload.question,context:'This is a user-selected image for permitted coding practice. Read the image, state any unreadable parts, then explain the approach and complexity.',imageBase64:image.toPNG().toString('base64'),signal:controller.signal,timeoutMs:45000,startupTimeoutMs:240000,maxDurationMs:360000,
+    const result=await generateConfiguredGuidance({profile,question:payload.question,context:'This is a user-selected image for permitted coding practice. Read the image, state any unreadable parts, then explain the approach and complexity.',imageBase64:image.toPNG().toString('base64'),signal:controller.signal,timeoutMs:45000,startupTimeoutMs:240000,maxDurationMs:360000,
       onChunk:delta=>{if (!controller.signal.aborted && !privacyGate.paused && ownWindow(event)) event.sender.send('go1:image-assist-chunk',{delta,requestId:payload.requestId});}});
     if (controller.signal.aborted || privacyGate.paused || privacyGate.snapshot().epoch!==epoch) throw new Error('Image analysis cancelled.');
     return result;

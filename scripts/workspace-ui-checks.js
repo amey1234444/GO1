@@ -28,9 +28,14 @@ async function verifyWorkspace(api, until, screenshot = async () => {}) {
   await screenshot('workspace-records');
   const rich = await api(`(() => { const el=document.createElement('div');window.GO1RichText.render(el,'# Heading\\n- **Point**\\n<script>alert(1)</script>\\n\`\`\`js\\nx < 5\\n\`\`\`');return {scripts:el.querySelectorAll('script').length,strong:el.querySelectorAll('strong').length,text:el.textContent};})()`);
   assert.equal(rich.scripts,0);assert.equal(rich.strong,1);assert.match(rich.text,/<script>/);
+  await api(`(() => {showWorkspaceView('settings'); document.getElementById('cloudConsent').checked=true; document.getElementById('aiMode').value='cloud';document.getElementById('aiMode').dispatchEvent(new Event('change'));return true;})()`);
+  await until(() => api("window.GO1CloudMode==='cloud' && document.getElementById('cloudStatus').textContent.includes('Sign in')"));
+  await api(`(() => {document.getElementById('aiMode').value='local';document.getElementById('aiMode').dispatchEvent(new Event('change'));document.getElementById('cloudPassword').value='test-only-private-input';return true;})()`);
+  await until(() => api("window.GO1CloudMode==='local'"));
   // Real UI mask, not only invoking the backend gate.
   await api("enablePresentationPrivacy().then(()=>true)");
   assert.equal(await api("document.getElementById('materialList').textContent"),'');
+  assert.equal(await api("document.getElementById('cloudPassword').value"),'');
   assert.equal(await api("document.getElementById('recordDetail').textContent"),'');
   assert.equal(await api("window.go1.workspaceList().then(()=>false,()=>true)"),true);
   await api("document.getElementById('exitPrivacyButton').click();true");

@@ -707,7 +707,7 @@ $('assistGenerate').addEventListener('click', async () => {
   const privacyAtRequest = privacyEpoch;
   $('assistOutput').hidden = false;
   $('assistOutput').textContent = '';
-  $('assistStatus').textContent = 'Requesting local Ollama talking points...';
+  $('assistStatus').textContent = 'Requesting AI talking points...';
   updateAssistAvailability();
   try {
     const answer = await window.go1.generateLiveGuidance({question, context: state.result?.text?.slice(-10000) || ''});
@@ -750,7 +750,7 @@ $('studioForm').addEventListener('submit', async event => {
     if (!setup.ready || !setup.whisperServer) throw new Error('Install a multilingual Whisper model before launching.');
     chooseMode('record');
     // Preserve an explicitly selected audio source; never switch to call audio automatically.
-    if (!['microphone','system'].includes($('sourceSelect').value)) $('sourceSelect').value = 'microphone';
+    if (!['microphone','system','both'].includes($('sourceSelect').value)) $('sourceSelect').value = 'microphone';
     $('languageSelect').value = saved.language;
     $('liveToggle').checked = true;
     $('translateToggle').checked = false;
@@ -767,10 +767,10 @@ $('studioForm').addEventListener('submit', async event => {
   finally { updateStudioState(); }
 });
 $('checkCoachButton').addEventListener('click', async () => {
-  $('studioAiStatus').textContent = 'Checking Ollama on localhost...';
+  $('studioAiStatus').textContent = 'Checking selected AI service...';
   try {
     const status = await window.go1.localCoachStatus();
-    $('studioAiStatus').textContent = status.online
+    $('studioAiStatus').textContent = status.cloud ? status.message : status.online
       ? `Ollama online · ${status.models.length} model(s): ${status.models.slice(0, 4).join(', ') || 'none installed'}`
       : status.message || 'Ollama unavailable.';
   } catch (error) { $('studioAiStatus').textContent = error.message || String(error); }
@@ -781,7 +781,7 @@ $('generateFeedbackButton').addEventListener('click', async () => {
   const epoch = privacyEpoch;
   $('feedbackOutput').textContent = '';
   $('feedbackOutput').hidden = false;
-  $('feedbackStatus').textContent = 'Local AI coaching in progress...';
+  $('feedbackStatus').textContent = 'AI coaching in progress...';
   $('cancelFeedbackButton').hidden = false;
   updateCoachAvailability();
   try {

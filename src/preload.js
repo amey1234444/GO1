@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('go1', Object.freeze({
+  cloudStatus: () => ipcRenderer.invoke('go1:cloud-status'),
+  cloudLogin: input => ipcRenderer.invoke('go1:cloud-login', input),
+  cloudMode: mode => ipcRenderer.invoke('go1:cloud-mode', mode),
   workspaceList: () => ipcRenderer.invoke('go1:workspace-list'),
   workspacePut: (kind, item) => ipcRenderer.invoke('go1:workspace-put', { kind, item }),
   workspaceDelete: (kind, id) => ipcRenderer.invoke('go1:workspace-delete', { kind, id }),

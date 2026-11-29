@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WorkspaceStore, retrieveMaterials } = require('../src/workspace/store');
 const { DEFAULT_PROFILE, normalizeProfile } = require('../src/practice/session');
 const { buildGuidanceMessages } = require('../src/practice/live-assist');
-const { blocks } = require('../src/renderer/rich-text');
+const { blocks, plainText } = require('../src/renderer/rich-text');
 async function fixture(t) { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'go1-workspace-')); t.after(() => fs.rm(dir,{recursive:true,force:true})); return new WorkspaceStore(dir); }
 test('workspace serializes concurrent writes and persists across restart', async t => {
   const store = await fixture(t);
@@ -60,4 +60,8 @@ test('rich answer parser preserves untrusted HTML as text and handles open code 
   const parsed=blocks('# Heading\n- **One**\n<script>alert(1)</script>\n```js\nconsole.log(1)');
   assert.deepEqual(parsed.map(x=>x.tag),['h3','li','p','pre']);
   assert.equal(parsed[2].text,'<script>alert(1)</script>');assert.equal(parsed[3].text,'console.log(1)');
+});
+
+test('rich answers preserve readable text separation when copied',()=>{
+  assert.equal(plainText('# Heading\n- **Point**\nUse `index`\n```js\nx < 5\n```'),'Heading\nPoint\nUse index\nx < 5');
 });

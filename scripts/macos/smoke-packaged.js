@@ -259,7 +259,7 @@ async function main() {
     const chunks = await api('window.qaChunks'); assert.ok(chunks.length > 0);
     const displayed = await until(async () => {
       const text = await panel.evaluate("document.getElementById('guidance').textContent");
-      return text.trim() === answer.guidance ? text : null;
+      return text.trim() === require('../../src/renderer/rich-text').plainText(answer.guidance) ? text : null;
     });
     const transcript = await panel.evaluate("document.getElementById('transcript').textContent"); checkWords(transcript);
     const protection = await api('window.go1.captureProtectionInfo()'); assert.equal(protection.allApplied, true);

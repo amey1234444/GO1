@@ -16,6 +16,7 @@
   <script src="./workspace.js" defer></script>
   <script src="./library.js" defer></script>
   <script src="./devices.js" defer></script>
+  <script src="./cloud.js" defer></script>
 <script src="./rich-text.js" defer></script><link rel="stylesheet" href="./rich-text.css">
 </head>
 <body>
@@ -37,7 +38,7 @@
         <button class="nav-item" data-view="settings" type="button"><span class="nav-icon">⚙</span>Settings</button>
       </nav>
       <div class="side-spacer"></div>
-      <div class="privacy-panel"><span class="privacy-symbol">◈</span><strong>Private by default</strong><p>Your audio stays on this device. GO1 runs local speech recognition without uploading recordings to a cloud service.</p><span class="local-chip">● Local processing</span></div>
+      <div class="privacy-panel"><span class="privacy-symbol">◈</span><strong>Private by default</strong><p>Your audio stays on this device. GO1 runs local speech recognition without uploading recordings to a cloud service.</p><span class="local-chip" id="aiDestination">● Speech &amp; AI local</span></div>
       <button id="privacyButton" class="privacy-action" type="button">Stop &amp; mask</button><div class="version">GO1 • version 0.26.0</div>
     </aside>
     <main class="main">
@@ -58,7 +59,7 @@
           </div>
           <div class="studio-layout">
             <form id="studioForm" class="studio-form">
-              <div class="studio-form-head"><span>YOUR CONTEXT</span><span class="form-note">Saved locally · never uploaded</span></div>
+              <div class="studio-form-head"><span>YOUR CONTEXT</span><span class="form-note">Stored locally · shared with selected AI</span></div>
               <div class="studio-form-grid">
                 <label>Target role <input class="studio-input" id="studioRole" name="role" maxlength="120" required placeholder="e.g. Backend Software Engineer" value="Software Engineer"></label>
                 <label>Interview language <select class="studio-input" id="studioLanguage" name="language"><option value="en">English</option><option value="auto">Auto-detect</option><option value="hi">Hindi</option><option value="mr">Marathi</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="gu">Gujarati</option><option value="bn">Bengali</option><option value="kn">Kannada</option><option value="ml">Malayalam</option><option value="pa">Punjabi</option><option value="ur">Urdu</option><option value="ne">Nepali</option><option value="nl">Dutch</option><option value="ru">Russian</option><option value="uk">Ukrainian</option><option value="fa">Persian</option><option value="tr">Turkish</option><option value="th">Thai</option><option value="vi">Vietnamese</option><option value="id">Indonesian</option><option value="ms">Malay</option><option value="sw">Swahili</option><option value="he">Hebrew</option><option value="pl">Polish</option><option value="sv">Swedish</option><option value="fi">Finnish</option><option value="el">Greek</option><option value="it">Italian</option></select></label>
@@ -78,7 +79,7 @@
               </details>
               <div class="studio-actions"><button id="launchPracticeButton" type="submit" class="studio-launch">Launch live companion</button><button id="savePracticeButton" type="button" class="studio-save">Save context</button><span id="studioStatus" role="status" aria-live="polite">Ready to configure</span></div>
             </form>
-            <div class="studio-info"><div class="studio-info-head">HOW IT WORKS</div><div class="studio-flow-row"><span>01</span><div><strong>Configure</strong><p>Role, context, language and focus</p></div></div><div class="studio-flow-row"><span>02</span><div><strong>Capture a permitted session</strong><p>Local Whisper captions while you speak</p></div></div><div class="studio-flow-row"><span>03</span><div><strong>Review and improve</strong><p>Use local Ollama for optional guidance and post-session review</p></div></div><div class="studio-divider"></div><div class="studio-ai-status" id="studioAiStatus">AI coach: not checked</div><button id="checkCoachButton" type="button" class="studio-save">Check local AI</button><div class="studio-small">Live capture protection keeps transcription and enabled AI running. Stop &amp; mask is a separate emergency action.</div></div>
+            <div class="studio-info"><div class="studio-info-head">HOW IT WORKS</div><div class="studio-flow-row"><span>01</span><div><strong>Configure</strong><p>Role, context, language and focus</p></div></div><div class="studio-flow-row"><span>02</span><div><strong>Capture a permitted session</strong><p>Local Whisper captions while you speak</p></div></div><div class="studio-flow-row"><span>03</span><div><strong>Review and improve</strong><p>Use your selected AI service for guidance and post-session review</p></div></div><div class="studio-divider"></div><div class="studio-ai-status" id="studioAiStatus">AI coach: not checked</div><button id="checkCoachButton" type="button" class="studio-save">Check AI service</button><div class="studio-small">Live capture protection keeps transcription and enabled AI running. Stop &amp; mask is a separate emergency action.</div></div>
           </div>
         </section>
         <section class="card library-page" data-workspace-view="materials" hidden>
@@ -120,6 +121,15 @@
             <button id="refreshProtectionButton" class="small-button" type="button">Refresh protection status</button>
           </div>
           <p class="meeting-safe-help" id="meetingHelp" role="status">Select the platform to see sharing guidance.</p><details class="receiver-check"><summary>How to verify what the other participant sees</summary><p>Use two consenting test accounts on separate devices. Enable live capture protection, start a permitted session and confirm that a fresh spoken phrase and AI response appear locally. Share a selected other window, then separately test your entire screen; inspect both on the receiving device while GO1 remains open. Do not press Stop &amp; mask during this test: it deliberately stops transcription and AI. If GO1 is visible remotely, full-screen exclusion has failed for that configuration.</p><p>Record the macOS version, meeting application version, share source and receiver screenshot. Repeat for Google Meet, Teams and Zoom.</p></details>
+        </section>
+        <section class="card cloud-settings" data-workspace-view="settings" hidden>
+          <span class="card-overline">CLOUD AI</span><h2>Connect to your team's AI</h2>
+          <p class="microcopy">Speech recognition stays offline. Cloud guidance sends your question, recent transcript and selected reference excerpts to the administrator's provider. Reviewed images are sent only when you request analysis and the admin enables images.</p>
+          <label class="setting-label" for="aiMode">AI service</label><select id="aiMode" class="select"><option value="local">Local Ollama</option><option value="cloud">Administrator's cloud provider</option></select>
+          <form id="cloudLoginForm" class="library-editor"><label>GO1 username<input id="cloudUsername" class="studio-input" autocomplete="username" maxlength="160" required></label><label>GO1 password<input id="cloudPassword" class="studio-input" type="password" autocomplete="current-password" maxlength="256" required></label>
+          <label class="wide-field"><span><input id="cloudConsent" type="checkbox" required> I agree to send requested AI context to the administrator's cloud provider.</span></label>
+          <div class="studio-actions wide-field"><button id="cloudLoginButton" class="primary-button" type="submit">Sign in &amp; use cloud AI</button><button id="cloudLogout" class="small-button" type="button">Sign out</button><button id="cloudRefresh" class="small-button" type="button">Refresh provider</button></div></form>
+          <p id="cloudStatus" class="microcopy" role="status">Local Ollama selected. Provider API keys are managed on the website, not entered here.</p><p class="microcopy">Your app sign-in expires after eight hours and is cleared when GO1 quits. Changes to the administrator's provider apply to the next request.</p>
         </section>
         <section class="card device-settings" data-workspace-view="settings" hidden>
           <span class="card-overline">AUDIO INPUT</span><h2>Microphone &amp; sound check</h2>
@@ -200,7 +210,7 @@
           </section>
         </div>
         <section class="card live-assist" data-workspace-view="guidance" id="liveAssist" aria-labelledby="liveAssistTitle">
-          <div class="card-heading"><div><span class="card-overline">LIVE GUIDANCE</span><h2 id="liveAssistTitle">Live meeting guidance</h2></div><span class="studio-local-tag">● Local Ollama · Visible UI</span></div>
+          <div class="card-heading"><div><span class="card-overline">LIVE GUIDANCE</span><h2 id="liveAssistTitle">Live meeting guidance</h2></div><span class="studio-local-tag">● Selected AI service</span></div>
           <p class="insight-description">For meetings or interviews where AI assistance and recording are authorized. GO1 identifies possible questions from live captions. Suggestions require your click; they are not guaranteed correct.</p>
           <label class="assist-consent"><input type="checkbox" id="assistConsent" /> I have permission to record this discussion and use an AI assistant.</label>
           <label class="setting-label" for="assistQuestion">Possible question · edit before requesting guidance</label>
@@ -209,14 +219,14 @@
           <div class="studio-feedback-output" id="assistOutput" hidden aria-live="polite"></div>
         </section>
         <section class="card studio-coaching" data-workspace-view="insights" id="studioCoaching" aria-labelledby="studioCoachTitle">
-          <div class="card-heading"><div><span class="card-overline">PRACTICE COACH</span><h2 id="studioCoachTitle">Role-aware practice coach</h2></div><span class="studio-local-tag">● Ollama · localhost</span></div>
+          <div class="card-heading"><div><span class="card-overline">PRACTICE COACH</span><h2 id="studioCoachTitle">Role-aware practice coach</h2></div><span class="studio-local-tag">● Selected AI service</span></div>
           <p class="insight-description">After you finish a practice recording, generate role-aware feedback and an example answer for self-study. No AI model is queried while you're recording.</p>
           <div class="studio-actions"><button id="generateFeedbackButton" class="studio-launch" type="button" disabled>Generate practice feedback</button><button id="cancelFeedbackButton" class="studio-save" type="button" hidden>Cancel</button><span id="feedbackStatus" role="status" aria-live="polite">Record and finish an answer to begin.</span></div>
           <div id="feedbackOutput" class="studio-feedback-output" aria-live="polite" hidden></div>
         </section>
         </div>
         <section id="oaModePanel" role="tabpanel" aria-labelledby="oaModeTab" hidden>
-          <div class="studio-hero"><div><div class="studio-tag">GO1 / OA PRACTICE</div><h2>One problem. A clearer approach.</h2><p>Capture or import a permitted practice question, select the relevant region and review it with local AI. No credits or subscription.</p></div></div>
+          <div class="studio-hero"><div><div class="studio-tag">GO1 / OA PRACTICE</div><h2>One problem. A clearer approach.</h2><p>Capture or import a permitted practice question, select the relevant region and review it with your selected AI service. Cloud usage is billed to the administrator’s provider account.</p></div></div>
           <section class="card oa-tools">
             <div class="oa-controls"><label>Display<select id="oaDisplay" class="select"><option value="">Choose a display</option></select></label><button id="oaRefresh" class="small-button" type="button">Refresh displays</button><button id="oaCapture" class="primary-button" type="button">Capture selected display</button><button id="oaImport" class="secondary-button" type="button">Import image</button><input id="oaFile" type="file" accept="image/png,image/jpeg" hidden></div>
             <p class="microcopy">Capture hides GO1 briefly, then opens the preview here. Drag to crop with the green cursor. This editor uses the existing workspace; it is not an invisible desktop overlay. OS screen-recording permission applies.</p>
@@ -226,7 +236,7 @@
           </section>
           <section class="card oa-tools">
             <label class="setting-label" for="oaModel">Installed local vision model</label><input id="oaModel" class="studio-input" maxlength="100" placeholder="Enter the exact model name installed in Ollama" spellcheck="false">
-            <p class="microcopy">A text-only model cannot read an image. Ollama must be running; image data is sent only to its localhost API.</p>
+            <p class="microcopy"><span id="imageProviderNotice">Local mode requires an installed vision model in Ollama. In cloud mode, the administrator chooses the model and must enable image requests.</span></p>
             <label class="setting-label" for="oaQuestion">Question or instructions</label><textarea id="oaQuestion" class="studio-input" rows="3" maxlength="2000">Read this practice problem. Explain the approach, edge cases and time and space complexity.</textarea>
             <label class="assist-consent"><input id="oaConsent" type="checkbox"> I am allowed to capture this content and use AI for this task.</label>
             <div class="oa-controls"><button id="oaAsk" class="studio-launch" type="button" disabled>Explain selected image</button><button id="oaCancel" class="studio-save" type="button" hidden>Cancel analysis</button></div>

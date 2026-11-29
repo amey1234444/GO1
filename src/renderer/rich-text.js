@@ -28,11 +28,15 @@
           } else item.append(doc.createTextNode(part));
         }
       }
+      item.append(doc.createTextNode('\n'));
       if (block.tag === 'li') { if (!list) { list = doc.createElement('ul'); fragment.append(list); } list.append(item); }
       else { list = null; fragment.append(item); }
     }
     element.classList.add('rich-answer'); element.replaceChildren(fragment);
   }
-  const api = { blocks, render };
+  function plainText(source) {
+    return blocks(source).map(block => block.tag === 'pre' ? block.text : block.text.replace(/\*\*([^*\n]+)\*\*|`([^`\n]+)`/g, (_match,bold,code) => bold || code)).join('\n').trim();
+  }
+  const api = { blocks, render, plainText };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.GO1RichText = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
