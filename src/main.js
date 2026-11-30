@@ -24,6 +24,17 @@ const { localModelStatus, generatePracticeFeedback } = require('./practice/local
 const { CloudClient } = require('./practice/cloud-client');
 const { buildFeedbackMessages } = require('./practice/session');
 const cloudClient = new CloudClient();
+const {DEFAULT_FEATURES,CAPTURE_SHORTCUT,normalizeFeatures,requireFeature}=require('./workspace/features');
+const {AiTiming}=require('./practice/timing');
+const aiTiming=new AiTiming();
+let features={...DEFAULT_FEATURES},captureShortcutRegistered=false;
+function registerCaptureShortcut(){
+  globalShortcut.unregister(CAPTURE_SHORTCUT);captureShortcutRegistered=false;
+  if(features.screenshots&&features.captureShortcut)captureShortcutRegistered=globalShortcut.register(CAPTURE_SHORTCUT,()=>{
+    if(!privacyGate.paused&&!screenshotBusy&&mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('go1:quick-capture');
+  });
+}
+function featureSettings(){return {features:{...features},shortcut:CAPTURE_SHORTCUT,shortcutRegistered:captureShortcutRegistered,aiTiming:aiTiming.snapshot()};}
 let aiMode = 'local';
 let cloudLoginController;
 const { generateLiveGuidance, buildGuidanceMessages } = require('./practice/live-assist');
@@ -221,6 +232,7 @@ ipcMain.handle('go1:companion-privacy', event => {
 // Stop all in-flight work before asking the renderer to mask sensitive text.
 function activatePresentationPrivacy(source = 'button') {
   privacyGate.enter();
+  aiTiming.clear();
   liveStarting = null;
   screenshotController?.abort();
   coachController?.abort();
@@ -251,7 +263,7 @@ const modelDirectory = () => path.join(app.getPath('userData'), 'models');
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 let settingsWrite = Promise.resolve();
 function saveSettings() {
-  const settings = JSON.stringify({ aiMode, selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
+  const settings = JSON.stringify({ features, aiMode, selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
     companion: { compact: companionCompact, surfaceOpacity: companionOpacity, bounds: companionPlacement } });
   settingsWrite = settingsWrite.catch(() => {}).then(async () => {
     const file = configPath();
@@ -318,10 +330,12 @@ function createWindow() {
 }
 
 if (ownsInstance) app.whenReady().then(async () => {
+  try{features=normalizeFeatures(JSON.parse(await fs.readFile(path.join(app.getPath('userData'),'feature-defaults.json'),'utf8')));}catch{}
   try {
     const prefs = JSON.parse(await fs.readFile(configPath(), 'utf8'));
     if (Object.prototype.hasOwnProperty.call(MODEL_CATALOG, prefs.selectedModel) && prefs.selectedModel !== 'silero') selectedModel = prefs.selectedModel;
-    if (prefs.aiMode === 'cloud') aiMode = 'cloud';
+    if(prefs.features)features=normalizeFeatures(prefs.features);
+    if (prefs.aiMode === 'cloud' && features.cloudAI) aiMode = 'cloud';
     if (typeof prefs.captureProtection === 'boolean') contentProtection.setEnabled(prefs.captureProtection);
     if (typeof prefs.hideDockDuringLive === 'boolean') liveDock.enabled = prefs.hideDockDuringLive;
     const saved = companionPreferences(prefs.companion);
@@ -360,6 +374,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   createWindow();
   emergencyShortcutRegistered = registerEmergencyPrivacy(globalShortcut, activatePresentationPrivacy);
   visibilityShortcutRegistered = registerVisibilityShortcut(globalShortcut, toggleVisibility);
+  registerCaptureShortcut();
   app.on('activate', revealWorkspace);
   app.on('did-become-active', () => { if (liveDock.requestedHidden) void liveDock.refresh(); });
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, recoverPresentation);
@@ -482,7 +497,7 @@ ipcMain.handle('go1:live-start', async (event, options = {}) => {
   } finally {
     if (liveStarting === startup) liveStarting = null;
   }
-  assistPermitted = options.assistancePermitted === true;
+  assistPermitted = features.liveGuidance && options.assistancePermitted === true;
   liveController = new AbortController();
   const sessionId = randomUUID();
   liveId = sessionId;
@@ -653,11 +668,21 @@ ipcMain.handle('go1:review-open', async (event, result) => {
   return true;
 });
 
+ipcMain.handle('go1:features-get',event=>{onlyApp(event);privacyGate.assertAllowed();return featureSettings();});
+ipcMain.handle('go1:features-set',async(event,input)=>{
+  onlyApp(event);privacyGate.assertAllowed();
+  if(liveSession||liveStarting||activeController||assistController||coachController||screenshotController||screenshotBusy||cloudLoginController)throw new Error('Stop current recording or processing before changing features.');
+  features=normalizeFeatures(input);
+  if(!features.cloudAI){cloudClient.signOut();aiMode='local';}
+  registerCaptureShortcut();await saveSettings();return featureSettings();
+});
+
 // A device session is kept in main-process memory only. Provider API keys remain on the server.
 ipcMain.handle('go1:cloud-status', async event => {
   onlyApp(event); const ticket=privacyGate.ticket(); const status=await cloudClient.status(); privacyGate.validate(ticket); return {...status,mode:aiMode};
 });
 ipcMain.handle('go1:cloud-login', async (event,input={}) => {
+  requireFeature(features,'cloudAI');
   onlyApp(event); const ticket=privacyGate.ticket();
   if (cloudLoginController || liveSession || liveStarting || activeController || assistController || coachController || screenshotController) throw new Error('Finish current processing before signing in.');
   const controller=new AbortController();cloudLoginController=controller;
@@ -668,17 +693,21 @@ ipcMain.handle('go1:cloud-login', async (event,input={}) => {
 });
 ipcMain.handle('go1:cloud-mode', async (event,mode) => {
   onlyApp(event);privacyGate.assertAllowed();
+  if(mode==='cloud')requireFeature(features,'cloudAI');
   if(!['local','cloud','signout'].includes(mode))throw new Error('Invalid AI mode.');
   if(liveSession||liveStarting||activeController||assistController||coachController||screenshotController||cloudLoginController)throw new Error('Finish current processing before changing AI mode.');
   if(mode==='signout')cloudClient.signOut();else aiMode=mode;
   await saveSettings();return {mode:aiMode};
 });
 async function generateConfiguredGuidance(options){
-  if(aiMode==='local')return generateLiveGuidance(options);
-  const messages=options.imageBase64
-    ? [{role:'system',content:'Read the reviewed practice image. Explain uncertainty and unreadable portions; do not invent missing text.'},{role:'user',content:options.question}]
-    : buildGuidanceMessages(options.profile,options.question,options.context,options.materials);
-  return cloudClient.generate({...options,messages});
+  if(aiMode==='cloud')requireFeature(features,'cloudAI');
+  return aiTiming.measure(async onChunk=>{
+    if(aiMode==='local')return generateLiveGuidance({...options,onChunk});
+    const messages=options.imageBase64
+      ? [{role:'system',content:'Read the reviewed practice image. Explain uncertainty and unreadable portions; do not invent missing text.'},{role:'user',content:options.question}]
+      : buildGuidanceMessages(options.profile,options.question,options.context,options.materials);
+    return cloudClient.generate({...options,onChunk,messages});
+  },{kind:options.imageBase64?'vision':'guidance',provider:aiMode,onChunk:options.onChunk});
 }
 
 // Workspace data never accepts filesystem paths from the renderer.
@@ -728,6 +757,7 @@ ipcMain.handle('go1:coach-feedback', async (event, transcript) => {
   coachController = controller;
   const id = randomUUID();
   try {
+    if(aiMode==='cloud')requireFeature(features,'cloudAI');
     const feedback = await (aiMode==='cloud' ? options=>cloudClient.generate({...options,messages:buildFeedbackMessages(options.profile,options.transcript)}) : generatePracticeFeedback)({
       profile: practiceProfile,
       transcript: text,
@@ -757,6 +787,7 @@ ipcMain.handle('go1:assist-generate', async (event, { question, context } = {}) 
   return generateSessionGuidance({ question, context });
 });
 async function generateSessionGuidance({ question, context } = {}) {
+  requireFeature(features,'liveGuidance');
   const ticket = privacyGate.ticket();
   if (!liveSession || !assistPermitted) throw new Error('Start a permitted live session and enable AI guidance first.');
   if (assistController || coachController) throw new Error('A local AI request is already running.');
@@ -817,6 +848,7 @@ ipcMain.handle('go1:capture-displays', event => {
   return screen.getAllDisplays().map((display,index) => ({ id:String(display.id), label:display.label || `Display ${index+1}`, width:display.size.width, height:display.size.height }));
 });
 ipcMain.handle('go1:capture-display', async (event, displayId) => {
+  requireFeature(features,'screenshots');
   onlyApp(event); privacyGate.assertAllowed();
   if (screenshotBusy) throw new Error('A screenshot is already in progress.');
   const display=screen.getAllDisplays().find(d=>String(d.id)===displayId);
@@ -849,6 +881,7 @@ ipcMain.handle('go1:image-save', async (event,dataUrl) => {
   await fs.writeFile(result.filePath,image.toPNG(),{mode:0o600});return true;
 });
 ipcMain.handle('go1:image-assist', async (event,payload={}) => {
+  requireFeature(features,'screenshots');
   onlyApp(event); privacyGate.assertAllowed();
   if (payload.permitted!==true) throw new Error('Confirm that image analysis is permitted.');
   if (typeof payload.requestId!=='string' || !/^[a-zA-Z0-9-]{1,64}$/.test(payload.requestId)) throw new Error('Invalid image request.');

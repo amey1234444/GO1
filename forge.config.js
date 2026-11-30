@@ -61,7 +61,11 @@ if (process.platform === 'darwin' && !signing) {
 module.exports = {
   packagerConfig,
   makers: [
-    { name: '@electron-forge/maker-dmg', platforms: ['darwin'], config: { format: 'UDBZ' } },
+    { name: '@electron-forge/maker-dmg', platforms: ['darwin'], config: { format: 'UDBZ', additionalDMGOptions:{window:{size:{width:640,height:600}}}, contents: options => [
+      {x:192,y:344,type:'file',path:options.appPath}, {x:448,y:344,type:'link',path:'/Applications'},
+      {x:192,y:480,type:'file',path:path.join(__dirname,'scripts/macos/install-go1.sh')},
+      {x:448,y:480,type:'file',path:path.join(__dirname,'scripts/macos/INSTALL.txt')}
+    ] } },
     { name: '@electron-forge/maker-wix', platforms: ['win32'], config: {
       manufacturer: 'GO1 Project',
       description: 'Local, privacy-first multilingual transcription',

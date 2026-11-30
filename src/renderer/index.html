@@ -17,6 +17,7 @@
   <script src="./library.js" defer></script>
   <script src="./devices.js" defer></script>
   <script src="./cloud.js" defer></script>
+  <script src="./features.js" defer></script>
 <script src="./rich-text.js" defer></script><link rel="stylesheet" href="./rich-text.css">
 </head>
 <body>
@@ -122,6 +123,17 @@
           </div>
           <p class="meeting-safe-help" id="meetingHelp" role="status">Select the platform to see sharing guidance.</p><details class="receiver-check"><summary>How to verify what the other participant sees</summary><p>Use two consenting test accounts on separate devices. Enable live capture protection, start a permitted session and confirm that a fresh spoken phrase and AI response appear locally. Share a selected other window, then separately test your entire screen; inspect both on the receiving device while GO1 remains open. Do not press Stop &amp; mask during this test: it deliberately stops transcription and AI. If GO1 is visible remotely, full-screen exclusion has failed for that configuration.</p><p>Record the macOS version, meeting application version, share source and receiver screenshot. Repeat for Google Meet, Teams and Zoom.</p></details>
         </section>
+        <section class="card" data-workspace-view="settings" hidden><span class="eyebrow">MAKE IT YOURS</span><h2>Features &amp; response timing</h2>
+<p class="microcopy">Choose which tools are available on this device. Stop active processing before changing features. Screenshot shortcuts never send an image to AI automatically.</p>
+<form id="featureForm" class="library-editor">
+<label><input type="checkbox" id="feature-screenshots"> Screenshots &amp; image analysis</label>
+<label><input type="checkbox" id="feature-cloudAI"> Cloud AI</label>
+<label><input type="checkbox" id="feature-liveGuidance"> Live AI guidance</label>
+<label><input type="checkbox" id="feature-captureShortcut"> Capture shortcut · Cmd/Ctrl+Shift+S</label>
+<button class="primary-button" type="submit">Save features</button></form><p id="featureStatus" class="microcopy" role="status"></p>
+<p class="microcopy">The shortcut captures the display selected in Image studio with GO1 windows hidden. Restore GO1 to review it. OS recording permissions still apply.</p>
+<h3>Last AI response</h3><p id="aiTiming" class="microcopy"></p><button id="refreshAiTiming" class="small-button" type="button">Refresh timing</button>
+<p class="microcopy">Measured on this device, including network and model startup. This is separate from speech recognition timing in Transcription.</p></section>
         <section class="card cloud-settings" data-workspace-view="settings" hidden>
           <span class="card-overline">CLOUD AI</span><h2>Connect to your team's AI</h2>
           <p class="microcopy">Speech recognition stays offline. Cloud guidance sends your question, recent transcript and selected reference excerpts to the administrator's provider. Reviewed images are sent only when you request analysis and the admin enables images.</p>

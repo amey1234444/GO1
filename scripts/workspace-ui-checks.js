@@ -32,6 +32,17 @@ async function verifyWorkspace(api, until, screenshot = async () => {}) {
   await until(() => api("window.GO1CloudMode==='cloud' && document.getElementById('cloudStatus').textContent.includes('Sign in')"));
   await api(`(() => {document.getElementById('aiMode').value='local';document.getElementById('aiMode').dispatchEvent(new Event('change'));document.getElementById('cloudPassword').value='test-only-private-input';return true;})()`);
   await until(() => api("window.GO1CloudMode==='local'"));
+  const originalFeatures=(await api('window.go1.featureSettings()')).features;
+  await api("document.getElementById('feature-screenshots').checked=false;document.getElementById('feature-cloudAI').checked=false;document.getElementById('featureForm').requestSubmit();true");
+  await until(async()=>!(await api('window.go1.featureSettings()')).features.screenshots);
+  assert.equal(await api("window.go1.captureDisplay('invalid').then(()=>false,e=>e.message.includes('disabled'))"),true);
+  assert.equal(await api("window.go1.cloudMode('cloud').then(()=>false,e=>e.message.includes('disabled'))"),true);
+  await api('window.go1.setFeatureSettings('+JSON.stringify({...originalFeatures,captureShortcut:true})+')');
+  assert.equal(typeof (await api('window.go1.featureSettings()')).shortcutRegistered,'boolean');
+  await api('window.go1.setFeatureSettings('+JSON.stringify(originalFeatures)+')');
+  await api("document.getElementById('refreshAiTiming').click();true");
+  await until(()=>api("window.GO1Features.screenshots===true"));
+  await screenshot('workspace-feature-settings');
   // Real UI mask, not only invoking the backend gate.
   await api("enablePresentationPrivacy().then(()=>true)");
   assert.equal(await api("document.getElementById('materialList').textContent"),'');

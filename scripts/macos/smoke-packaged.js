@@ -119,11 +119,19 @@ async function main() {
   report.macOS = (await run('sw_vers', ['-productVersion'])).stdout.trim();
   await run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], { timeout: 120000 }); mounted = true;
   const appName = (await fs.readdir(mount)).find(name => name.endsWith('.app')); assert.ok(appName);
-  // Test a Finder-style copy instead of running from the mounted image.
   const bundle = path.join(temp, appName);
-  await run('ditto', [path.join(mount, appName), bundle], { timeout: 120000 });
-  await run('codesign', ['--verify', '--deep', '--strict', bundle]);
-  report.installCopy = { method: 'ditto from mounted DMG to writable directory', signatureVerified: true, finderQuarantineTested: false };
+  await record('Unattended installer preserves signature, feature defaults and upgrade safety',async()=>{
+    const installer=path.join(mount,'install-go1.sh'),config=path.join(temp,'profile');
+    await run('bash',[installer,'--target',temp,'--config-dir',config,'--disable','captureShortcut','--quiet'],{timeout:120000});
+    const defaults=JSON.parse(await fs.readFile(path.join(config,'feature-defaults.json'),'utf8'));
+    assert.equal(defaults.captureShortcut,false);assert.equal(defaults.screenshots,true);
+    await assert.rejects(run('bash',[installer,'--target',temp,'--quiet'],{timeout:120000}),/already installed/);
+    await run('bash',[installer,'--target',temp,'--replace','--quiet'],{timeout:120000});
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(config,'feature-defaults.json'),'utf8')),defaults);
+    await run('codesign',['--verify','--deep','--strict',bundle]);
+    return {installed:true,upgraded:true,preservedPreferences:true,autoLaunched:false};
+  });
+  report.installCopy = { method: 'explicit bundled unattended installer', signatureVerified: true, finderQuarantineTested: false };
   const native = await fs.realpath(path.join(bundle, 'Contents/Resources/native/bin'));
   report.appVersion = (await run('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(bundle, 'Contents/Info.plist')])).stdout.trim();
   const ollama = await launch('ollama', ['serve'], 'ollama', { ...process.env, OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MODELS: path.join(temp, 'ollama-models') });

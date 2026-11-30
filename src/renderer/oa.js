@@ -4,7 +4,7 @@ const oa = { image:null, original:null, crop:null, start:null, selecting:false, 
 let workspaceMode = 'interview';
 function oaStatus(text) { $('oaStatus').textContent=text; }
 function updateOaControls() {
-  const active=state.privacyActive || oa.busy || oa.running;
+  const active=state.privacyActive || oa.busy || oa.running || window.GO1Features?.screenshots===false;
   for(const id of ['oaCapture','oaImport','oaRefresh','oaDisplay']) $(id).disabled=active;
   for(const id of ['oaSave','oaClear','oaResetCrop']) $(id).disabled=active || !oa.image;
   $('oaApplyCrop').disabled=active || !oa.crop;

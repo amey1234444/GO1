@@ -15,7 +15,7 @@ let assistQuestionEdited = false;
 function updateAssistAvailability() {
   const live = !state.privacyActive && Boolean(state.liveId) && state.recording && !state.stopping;
   const permitted = $('assistConsent').checked;
-  $('assistConsent').disabled = state.recording || state.starting || state.privacyActive;
+  $('assistConsent').disabled = state.recording || state.starting || state.privacyActive || window.GO1Features?.liveGuidance===false;
   $('showCompanionButton').disabled = !live || state.privacyActive;
   $('assistQuestion').disabled = !live || state.privacyActive;
   $('assistGenerate').disabled = !live || !permitted || assistRunning || $('assistQuestion').value.trim().length < 4;

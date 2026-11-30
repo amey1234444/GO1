@@ -48,7 +48,7 @@ async function boot(preferences = {}, overrides = {}) {
   const area = { x: 0, y: 0, width: 1440, height: 900 };
   const screen = Object.assign(new EventEmitter(), { getPrimaryDisplay: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }) });
   const powerMonitor = new EventEmitter();
-  const electron = { screen, powerMonitor, app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => listeners.set(name, fn) }, session: { defaultSession: fakeSession }, globalShortcut: { register: (key, fn) => { shortcuts.set(key,fn); return true; } }, systemPreferences: {}, clipboard: {}, desktopCapturer: {}, dialog: {} };
+  const electron = { screen, powerMonitor, app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => listeners.set(name, fn) }, session: { defaultSession: fakeSession }, globalShortcut: { unregister: key => shortcuts.delete(key), register: (key, fn) => { shortcuts.set(key,fn); return true; } }, systemPreferences: {}, clipboard: {}, desktopCapturer: {}, dialog: {} };
   const nodeRequire = createRequire(mainPath);
   const requireMock = name => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
@@ -396,4 +396,17 @@ test('screenshot endpoints reject unknown senders and respect Stop & mask',async
   assert.throws(()=>invoke('go1:capture-displays'),/privacy/i);
   await assert.rejects(invoke('go1:capture-display','1'),/privacy/i);
   await assert.rejects(invoke('go1:image-assist',{permitted:true}),/privacy/i);
+});
+
+test('feature controls enforce screenshot and cloud restrictions in the main process',async()=>{
+ const {invoke,shortcuts,writes}=await boot();
+ await invoke('go1:features-set',{screenshots:false,cloudAI:false,liveGuidance:false,captureShortcut:true});
+ assert.equal(invoke('go1:features-get').features.screenshots,false);
+ assert.equal(shortcuts.has('CommandOrControl+Shift+S'),false);
+ await assert.rejects(invoke('go1:capture-display','screen:0:0'),/disabled/);
+ await assert.rejects(invoke('go1:cloud-mode','cloud'),/disabled/);
+ assert.equal(writes.at(-1).features.cloudAI,false);
+ await invoke('go1:features-set',{screenshots:true,cloudAI:true,liveGuidance:true,captureShortcut:true});
+ assert.equal(shortcuts.has('CommandOrControl+Shift+S'),true);
+ assert.throws(()=>invoke('go1:features-get',null,{}),/Unrecognized/);
 });
