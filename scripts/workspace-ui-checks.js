@@ -42,6 +42,7 @@ async function verifyWorkspace(api, until, screenshot = async () => {}) {
   await api('window.go1.setFeatureSettings('+JSON.stringify(originalFeatures)+')');
   await api("document.getElementById('refreshAiTiming').click();true");
   await until(()=>api("window.GO1Features.screenshots===true"));
+  await api("document.getElementById('featureForm').scrollIntoView();true");
   await screenshot('workspace-feature-settings');
   // Real UI mask, not only invoking the backend gate.
   await api("enablePresentationPrivacy().then(()=>true)");

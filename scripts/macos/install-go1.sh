@@ -1,6 +1,7 @@
 #!/bin/bash
 # Explicit unattended installation. Never bypass Gatekeeper, TCC or elevation.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "GO1 install: command failed at line $LINENO (exit $?)." >&2' ERR
 source_app="$(cd "$(dirname "$0")" && pwd)/GO1.app"
 target_dir="$HOME/Applications"
 config_dir="$HOME/Library/Application Support/GO1"
@@ -58,7 +59,10 @@ if [[ -n "$quarantine" ]]; then /usr/bin/xattr -w com.apple.quarantine "$quarant
 if [[ "$configured" == 1 ]]; then
   mkdir -p "$config_dir"; umask 077
   printf '{"screenshots":%s,"cloudAI":%s,"liveGuidance":%s,"captureShortcut":%s}\n' "$screenshots" "$cloudAI" "$liveGuidance" "$captureShortcut" > "$staging/feature-defaults.json"
-  /usr/bin/plutil -lint "$staging/feature-defaults.json" >/dev/null
+  # -lint reads property lists, not raw JSON, on supported macOS releases.
+  # Convert a validation copy; keep the app configuration in JSON.
+  /usr/bin/plutil -convert xml1 -o "$staging/feature-defaults.plist" "$staging/feature-defaults.json"
+  /usr/bin/plutil -lint "$staging/feature-defaults.plist"
 fi
 if [[ -e "$destination" ]]; then mv "$destination" "$backup"; fi
 mv "$staging/GO1.app" "$destination"
