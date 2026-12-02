@@ -692,7 +692,7 @@ async function refreshManagedPolicy(){
       lastUninstallRequest=policy.uninstallRequest;
       if(process.platform==='darwin'&&app.isPackaged){
         const choice=await dialog.showMessageBox(mainWindow,{type:'question',title:'Administrator uninstall request',message:'Your administrator has requested removal of GO1.',detail:'Move the application to Trash and quit? Your recordings and settings will be kept. You can decline.',buttons:['Keep GO1','Move GO1 to Trash'],defaultId:0,cancelId:0});
-        if(choice.response===1&&managedConsent&&cloudClient.token===managementSession&&!liveSession&&!liveStarting&&!activeController&&!assistController&&!coachController&&!screenshotController&&!screenshotBusy){
+        if(choice.response===1&&managedConsent&&!privacyGate.paused&&cloudClient.token===managementSession&&!liveSession&&!liveStarting&&!activeController&&!assistController&&!coachController&&!screenshotController&&!screenshotBusy){
           const bundle=path.resolve(path.dirname(process.execPath),'../..');if(!bundle.endsWith('.app'))throw new Error('Cannot locate application bundle.');
           await fs.access(path.join(bundle,'Contents','Info.plist'));await shell.trashItem(bundle);app.quit();
         }
@@ -700,7 +700,7 @@ async function refreshManagedPolicy(){
     }
   }catch{/* Preserve last applied restrictions during network outages. */}finally{managedRefreshing=false;}
 }
-const managedTimer=setInterval(()=>void refreshManagedPolicy(),30000);managedTimer.unref();
+const managedTimer=setInterval(refreshManagedPolicy,30000);managedTimer.unref();
 
 // A device session is kept in main-process memory only. Provider API keys remain on the server.
 ipcMain.handle('go1:cloud-status', async event => {

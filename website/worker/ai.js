@@ -36,8 +36,8 @@ export async function handleAi(req,env,helpers){
  }
  if(path.startsWith('/api/ai/')){
   if(!(env.ACCOUNT_AUTH?await env.ACCOUNT_AUTH(req):await aiAuth(req,env,'device',authenticated)))fail('Sign in to your GO1 account in the app.',401);
-  const config=await aiRead(env);
-  if(path==='/api/ai/status'&&req.method==='GET')return json({enabled:Boolean(config?.enabled&&config?.sealedKey),provider:config?.provider||null,model:config?.model||null,visionModel:config?.visionModel||null,allowImages:config?.allowImages===true});
+  const config=await aiRead(env);const member=env.ACCOUNT_PROFILE?await env.ACCOUNT_PROFILE(req):null;const cloudAllowed=member?.policy?.features?.cloudAI!==false;
+  if(path==='/api/ai/status'&&req.method==='GET')return json({enabled:Boolean(cloudAllowed&&config?.enabled&&config?.sealedKey),provider:config?.provider||null,model:config?.model||null,visionModel:config?.visionModel||null,allowImages:config?.allowImages===true});
   if(path!=='/api/ai/generate'||req.method!=='POST')fail('Not found.',404);
   if(!config?.enabled||!config?.sealedKey)fail('Cloud AI is not enabled by the administrator yet.',503);
   const input=await readJson(req,7_000_000);

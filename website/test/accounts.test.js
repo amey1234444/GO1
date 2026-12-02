@@ -51,5 +51,5 @@ test('only administrator can change feature/install/uninstall policy',async()=>{
  assert.equal((await f.call('/api/admin/users/policy',input,cookie)).status,401);
  const token=await issueSession({...f.env,SESSION_SECRET:f.env.SESSION_SECRET+':admin:'+f.env.ADMIN_PASSWORD_HASH});assert.equal((await f.call('/api/admin/users/policy',input,'__Host-go1-admin='+token)).status,200);
  const {policy}=await(await f.call('/api/accounts/policy',null,cookie)).json();assert.equal(policy.features.screenshots,false);assert.equal(policy.allowUnattendedInstallation,true);assert.match(policy.uninstallRequest,/^[a-f0-9-]{36}$/);
- assert.equal(await f.service.authorized(new Request('https://portal.example/api/ai/status',{headers:{cookie}})),false);
+ assert.equal(await f.service.authorized(new Request('https://portal.example/api/ai/status',{headers:{cookie}})),true);await assert.rejects(f.service.authorized(new Request('https://portal.example/api/ai/generate',{headers:{cookie}})),/disabled/);
 });

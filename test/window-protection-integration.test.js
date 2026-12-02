@@ -11,7 +11,7 @@ const { createRequire } = require('node:module');
 const mainPath = path.join(__dirname, '../src/main.js');
 async function boot(preferences = {}, overrides = {}) {
   const handlers = new Map(), listeners = new Map(), shortcuts = new Map(), windows = [], writes = [], sent = [];
-  let ready;
+  let ready, managedTick;
   class Window extends EventEmitter {
     constructor(options) {
       super(); this.options = options; this.events = []; this.dead = false; this.protected = false;
@@ -43,19 +43,19 @@ async function boot(preferences = {}, overrides = {}) {
   let dockVisible = true;
   app.setActivationPolicy = policy => { app.policy = policy; };
   app.dock = { hide: () => { dockVisible = false; }, show: async () => { dockVisible = true; }, isVisible: () => dockVisible };
-  Object.assign(app, { setName() {}, requestSingleInstanceLock: () => overrides.instanceLock !== false, getPath: () => '/test-user-data', whenReady: () => ({ then: fn => { ready = fn; } }), quit() { app.quitRequested = true; } });
+  Object.assign(app, { isPackaged:overrides.packaged===true, setName() {}, requestSingleInstanceLock: () => overrides.instanceLock !== false, getPath: () => '/test-user-data', whenReady: () => ({ then: fn => { ready = fn; } }), quit() { app.quitRequested = true; } });
   const fakeSession = { setDisplayMediaRequestHandler() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
   const area = { x: 0, y: 0, width: 1440, height: 900 };
   const screen = Object.assign(new EventEmitter(), { getPrimaryDisplay: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }) });
   const powerMonitor = new EventEmitter();
-  const electron = { screen, powerMonitor, app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => listeners.set(name, fn) }, session: { defaultSession: fakeSession }, globalShortcut: { unregister: key => shortcuts.delete(key), register: (key, fn) => { shortcuts.set(key,fn); return true; } }, systemPreferences: {}, clipboard: {}, desktopCapturer: {}, dialog: {} };
+  const electron = { screen, powerMonitor, app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => listeners.set(name, fn) }, session: { defaultSession: fakeSession }, globalShortcut: { unregister: key => shortcuts.delete(key), register: (key, fn) => { shortcuts.set(key,fn); return true; } }, systemPreferences: {}, clipboard: {}, desktopCapturer: {}, dialog: overrides.dialog||{}, shell:overrides.shell||{} };
   const nodeRequire = createRequire(mainPath);
   const requireMock = name => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
     if (name === 'electron') return electron;
     if (name === 'node:fs/promises') return {
       readFile: async file => file.endsWith('settings.json') ? JSON.stringify(preferences) : '{}',
-      writeFile: async (file, text) => writes.push(JSON.parse(text)), rename: async () => {}
+      writeFile: async (file, text) => writes.push(JSON.parse(text)), rename: async () => {}, access: async () => {}
     };
     if (name === './transcription/engine') return { getSetup: () => ({ ready: true, modelFound: true }), resolveExecutable: () => '/fake/whisper-server' };
     if (name === './transcription/worker') return { createWorker: () => ({ ensureReady: async () => {}, close() {} }) };
@@ -64,12 +64,12 @@ async function boot(preferences = {}, overrides = {}) {
     return nodeRequire(name);
   };
   vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
-    require: requireMock, __dirname: path.dirname(mainPath), process: { platform: 'darwin', env: {} },
-    console, AbortController, setTimeout, clearTimeout, setInterval: () => ({unref(){}})
+    require: requireMock, __dirname: path.dirname(mainPath), process: { platform: 'darwin', env: {}, execPath:'/Applications/GO1.app/Contents/MacOS/GO1' },
+    console, AbortController, setTimeout, clearTimeout, setInterval: fn => {managedTick=fn;return {unref(){}};}
   }, { filename: mainPath });
   if (ready) await ready();
   const invoke = (channel, payload, sender = windows[0].webContents) => handlers.get(channel)({ sender }, payload);
-  return { app, screen, powerMonitor, area, shortcuts, windows, writes, invoke, sent, send: (channel, payload) => listeners.get(channel)({ sender: windows[0].webContents }, payload) };
+  return { tickManagement:()=>managedTick(), app, screen, powerMonitor, area, shortcuts, windows, writes, invoke, sent, send: (channel, payload) => listeners.get(channel)({ sender: windows[0].webContents }, payload) };
 }
 test('real main process protects workspace, review and companion before loading/showing them', async () => {
   const { windows, invoke } = await boot();
@@ -409,4 +409,19 @@ test('feature controls enforce screenshot and cloud restrictions in the main pro
  await invoke('go1:features-set',{screenshots:true,cloudAI:true,liveGuidance:true,captureShortcut:true});
  assert.equal(shortcuts.has('CommandOrControl+Shift+S'),true);
  assert.throws(()=>invoke('go1:features-get',null,{}),/Unrecognized/);
+});
+test('managed restrictions need opt-in and uninstall requires local confirmation',async()=>{
+ let prompts=0;const trashed=[];
+ class Client{async connect(){this.token='new';}async policy(){return{features:{screenshots:false,cloudAI:true,liveGuidance:true,captureShortcut:true},uninstallRequest:'request-1'};}signOut(){this.token=null;}}
+ const options={packaged:true,'./practice/cloud-client':{CloudClient:Client},dialog:{showMessageBox:async()=>{prompts++;return{response:0};}},shell:{trashItem:async p=>trashed.push(p)}};
+ const context=await boot({},options);
+ await context.invoke('go1:cloud-login',{origin:'https://go1.example',password:'code',manage:false});await context.tickManagement();assert.equal(prompts,0);assert.equal(context.invoke('go1:features-get').features.screenshots,true);
+ await context.invoke('go1:cloud-login',{origin:'https://go1.example',password:'code',manage:true});await context.tickManagement();assert.equal(prompts,1);assert.equal(context.invoke('go1:features-get').features.screenshots,false);assert.deepEqual(trashed,[]);assert.equal(context.app.quitRequested,undefined);
+ await context.tickManagement();assert.equal(prompts,1);
+ await context.invoke('go1:cloud-mode','signout');assert.equal(context.invoke('go1:features-get').features.screenshots,true);
+});
+test('confirmed managed uninstall moves only packaged app to Trash and quits',async()=>{
+ const trashed=[];class Client{async connect(){this.token='connected';}async policy(){return{features:{screenshots:true,cloudAI:true,liveGuidance:true,captureShortcut:true},uninstallRequest:'request-2'};}signOut(){this.token=null;}}
+ const context=await boot({}, {packaged:true,'./practice/cloud-client':{CloudClient:Client},dialog:{showMessageBox:async()=>({response:1})},shell:{trashItem:async p=>trashed.push(p)}});
+ await context.invoke('go1:cloud-login',{origin:'https://go1.example',password:'code',manage:true});await context.tickManagement();assert.deepEqual(trashed,['/Applications/GO1.app']);assert.equal(context.app.quitRequested,true);
 });

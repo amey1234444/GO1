@@ -69,5 +69,5 @@ export function accountService(env,fetcher=fetch,mailer=sendEmail){
  fail('Not found.',404);
  }catch(e){return response({error:e.status?e.message:'Account service temporarily unavailable.'},e.status||503);}
  }
- return{route,principal,authorized:async req=>{const u=await principal(req);if(u?.status!=='approved')return false;if(new URL(req.url).pathname.startsWith('/api/ai/')){if(u.policy?.features?.cloudAI===false)return false;await quota('ai:'+u.id,30,60);}return true;}};
+ return{route,principal,authorized:async req=>{const u=await principal(req);if(u?.status!=='approved')return false;if(new URL(req.url).pathname.startsWith('/api/ai/')){if(new URL(req.url).pathname==='/api/ai/generate'&&u.policy?.features?.cloudAI===false)fail('Cloud AI is disabled for this account.',403);await quota('ai:'+u.id,30,60);}return true;}};
 }
