@@ -5,13 +5,13 @@ trap 'echo "GO1 install: command failed at line $LINENO (exit $?)." >&2' ERR
 source_app="$(cd "$(dirname "$0")" && pwd)/GO1.app"
 target_dir="$HOME/Applications"
 config_dir="$HOME/Library/Application Support/GO1"
-replace=0; quiet=0; configured=0
+replace=0; quiet=0; configured=0; managed_website=""
 screenshots=true; cloudAI=true; liveGuidance=true; captureShortcut=false
-usage(){ echo 'Usage: bash install-go1.sh [--source GO1.app] [--target DIRECTORY] [--config-dir DIRECTORY] [--replace] [--quiet] [--disable screenshots,cloudAI,liveGuidance,captureShortcut] [--enable NAME,...]'; }
+usage(){ echo 'Usage: bash install-go1.sh [--source GO1.app] [--target DIRECTORY] [--config-dir DIRECTORY] [--replace] [--quiet] [--disable screenshots,cloudAI,liveGuidance,captureShortcut] [--enable NAME,...] [--managed-website https://your-site (connection code from stdin)]'; }
 die(){ echo "GO1 install: $*" >&2; exit 1; }
 while (($#)); do
   case "$1" in
-    --source|--target|--config-dir) (($#>=2)) || die "Missing value for $1"; case "$1" in --source) source_app="$2";; --target) target_dir="$2";; --config-dir) config_dir="$2";; esac; shift 2;;
+    --source|--target|--config-dir|--managed-website) (($#>=2)) || die "Missing value for $1"; case "$1" in --source) source_app="$2";; --target) target_dir="$2";; --config-dir) config_dir="$2";; --managed-website) managed_website="$2";; esac; shift 2;;
     --replace) replace=1; shift;;
     --quiet) quiet=1; shift;;
     --enable|--disable) (($#>=2)) || die "Missing feature list"; value=true; [[ "$1" == --disable ]] && value=false; IFS=, read -r -a names <<< "$2"; ((${#names[@]})) || die 'Empty feature list';
@@ -22,6 +22,27 @@ while (($#)); do
 done
 [[ "$(uname -s)" == Darwin ]] || die 'This installer requires macOS.'
 [[ "$(uname -m)" == arm64 ]] || die 'This package requires Apple Silicon.'
+# Managed installation is an explicitly invoked, online authorization check.
+# It never removes Gatekeeper/quarantine or asks for elevated privileges.
+if [[ -n "$managed_website" ]]; then
+  [[ "$managed_website" =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$ ]] || die 'Managed website must be an HTTPS origin without a path.'
+  IFS= read -r connection_code || die 'Supply a single-use website connection code on stdin.'
+  [[ "$connection_code" =~ ^[a-f0-9]{48}$ ]] || die 'Invalid connection code.'
+  connection_result=$(printf 'url = "%s/api/accounts/device-redeem"\nheader = "Origin: %s"\nheader = "Content-Type: application/json"\ndata = "{\\"code\\":\\"%s\\"}"\n' "$managed_website" "$managed_website" "$connection_code" | /usr/bin/curl --config - --proto '=https' --fail --silent --show-error --max-time 15 --max-filesize 16384) || die 'Website connection failed.'
+  unset connection_code
+  connection_token=$(printf '%s' "$connection_result" | /usr/bin/plutil -extract token raw -o - -) || die 'Invalid connection response.'
+  [[ "$connection_token" =~ ^u_[a-f0-9]{64}$ ]] || die 'Invalid connection token.'
+  policy_result=$(printf 'url = "%s/api/accounts/policy"\nheader = "Authorization: Bearer %s"\n' "$managed_website" "$connection_token" | /usr/bin/curl --config - --proto '=https' --fail --silent --show-error --max-time 15 --max-filesize 16384) || die 'Could not load installer policy.'
+  unset connection_token connection_result
+  allowed=$(printf '%s' "$policy_result" | /usr/bin/plutil -extract policy.allowUnattendedInstallation raw -o - -) || die 'No managed installation permission.'
+  [[ "$allowed" == true ]] || die 'Administrator has disabled managed unattended installation.'
+  for name in screenshots cloudAI liveGuidance captureShortcut; do
+    allowed=$(printf '%s' "$policy_result" | /usr/bin/plutil -extract "policy.features.$name" raw -o - -) || die 'Invalid managed feature policy.'
+    [[ "$allowed" == true || "$allowed" == false ]] || die 'Invalid managed feature value.'
+    [[ "$allowed" == true ]] || printf -v "$name" '%s' false
+  done
+  configured=1
+fi
 [[ -d "$source_app" && ! -L "$source_app" ]] || die 'GO1.app was not found beside this script. Mount the DMG or supply --source.'
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$source_app/Contents/Info.plist")" == dev.go1.transcription ]] || die 'Unexpected bundle identifier.'
 /usr/bin/codesign --verify --deep --strict "$source_app" || die 'Application signature integrity failed.'

@@ -9,6 +9,7 @@
     $('cloudRefresh').click();
     for(const name of names)$('feature-'+name).checked=info.features[name];
     $('featureStatus').textContent=info.features.captureShortcut?(info.shortcutRegistered?'Screenshot shortcut ready: '+info.shortcut:'Screenshot shortcut unavailable or screenshots disabled.'):'Screenshot shortcut is off.';
+    if(info.managed)$('featureStatus').textContent+=' Administrator restrictions apply while connected.';
     const t=info.aiTiming;$('aiTiming').textContent=t?`${t.provider} ${t.kind} · ${t.status} · first text ${t.firstTokenMs===null?'not received':(t.firstTokenMs/1000).toFixed(2)+' s'} · total ${(t.totalMs/1000).toFixed(2)} s`:'No AI request measured in this app session yet.';
     updateOaControls();
   }catch(error){if(ticket===epoch&&!state.privacyActive)$('featureStatus').textContent=error.message;}}

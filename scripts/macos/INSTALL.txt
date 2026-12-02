@@ -19,3 +19,14 @@ The screenshot shortcut is off by default and can be enabled in the application.
 This helper preserves signature integrity and quarantine provenance. It does not
 grant microphone or screen-recording permission, remove Gatekeeper warnings,
 or automatically run the app. Preview builds are not Apple-notarized.
+
+Managed website installation (optional, explicit consent):
+  1. Sign in to /account on your GO1 website. The administrator must approve
+     the account and allow managed unattended installation in /members.
+  2. Create a desktop connection code (single use, expires in two minutes).
+  3. Run the command below and paste the code on stdin, then press Enter:
+       bash "/Volumes/GO1/install-go1.sh" --quiet --managed-website https://your-site.vercel.app
+  The website can deny this managed install and restrict initial features.
+  This does not remotely install onto a Mac or prevent manual installation.
+  Existing preferences remain protected; manage an installed app by connecting
+  it from Settings and opting in to administrator feature restrictions.

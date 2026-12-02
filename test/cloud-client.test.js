@@ -16,3 +16,11 @@ test('cloud cancellation stops readers before late data can publish',async()=>{
  const controller=new AbortController();let canceled=false;const client=new CloudClient({fetchImpl:async()=>new Response(new ReadableStream({cancel(){canceled=true;}}))});client.token='test';
  const pending=client.generate({messages:[],signal:controller.signal});await new Promise(resolve=>setImmediate(resolve));controller.abort(new Error('Stop and mask'));await assert.rejects(pending,/Stop and mask/);assert.equal(canceled,true);
 });
+test('approved website pairing uses selected HTTPS origin and no legacy credentials',async()=>{
+ const calls=[],token='u_'+'a'.repeat(64),client=new CloudClient({fetchImpl:async(url,options)=>{calls.push({url,options});return Response.json(url.endsWith('device-redeem')?{token}:{enabled:true});}});
+ await assert.rejects(client.connect('http://example.com','a'.repeat(48)),/HTTPS/);
+ await assert.rejects(client.connect('https://user:secret@example.com','a'.repeat(48)),/HTTPS/);
+ await client.connect('https://go1.example','b'.repeat(48));await client.status();
+ assert.equal(calls[0].url,'https://go1.example/api/accounts/device-redeem');assert.deepEqual(JSON.parse(calls[0].options.body),{code:'b'.repeat(48)});assert.equal(calls[1].options.headers.Authorization,'Bearer '+token);
+ client.signOut();assert.equal(client.token,null);
+});

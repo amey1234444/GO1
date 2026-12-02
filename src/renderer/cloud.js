@@ -10,13 +10,13 @@
   }
   async function refresh(){const ticket=epoch;try{const status=await window.go1.cloudStatus();if(ticket===epoch&&!state.privacyActive)render(status);}catch(error){if(ticket===epoch&&!state.privacyActive)$('cloudStatus').textContent=error.message||String(error);}}
   $('cloudLoginForm').addEventListener('submit',async event=>{event.preventDefault();if(!$('cloudConsent').checked||state.privacyActive)return;const ticket=epoch;$('cloudLoginButton').disabled=true;
-    try{await window.go1.cloudLogin({username:$('cloudUsername').value,password:$('cloudPassword').value});if(ticket===epoch)await refresh();}
+    try{await window.go1.cloudLogin({origin:$('cloudWebsite').value.trim(),manage:$('cloudManage').checked,username:$('cloudUsername').value,password:$('cloudPassword').value});if(ticket===epoch)await refresh();}
     catch(error){if(ticket===epoch&&!state.privacyActive)$('cloudStatus').textContent=error.message||String(error);}
     finally{$('cloudPassword').value='';$('cloudLoginButton').disabled=false;}
   });
   $('aiMode').addEventListener('change',async()=>{try{if($('aiMode').value==='cloud'&&!$('cloudConsent').checked)throw new Error('Confirm cloud context sharing before enabling cloud AI.');await window.go1.cloudMode($('aiMode').value);await refresh();}catch(error){$('aiMode').value=window.GO1CloudMode||'local';$('cloudStatus').textContent=error.message;}});
   $('cloudLogout').addEventListener('click',async()=>{try{await window.go1.cloudMode('signout');await refresh();}catch(error){$('cloudStatus').textContent=error.message;}});
   $('cloudRefresh').addEventListener('click',refresh);
-  window.addEventListener('go1-workspace-mask',()=>{epoch++;$('cloudPassword').value='';$('cloudUsername').value='';$('cloudStatus').textContent='';});
+  window.addEventListener('go1-workspace-mask',()=>{epoch++;$('cloudPassword').value='';$('cloudUsername').value='';$('cloudWebsite').value='';$('cloudStatus').textContent='';});
   window.addEventListener('go1-privacy-resumed',refresh);void refresh();
 })();

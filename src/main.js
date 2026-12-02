@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, clipboard, desktopCapturer, globalShortcut, screen, powerMonitor, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, clipboard, desktopCapturer, globalShortcut, screen, powerMonitor, nativeImage, shell } = require('electron');
 const { WindowVisibility, VISIBILITY_SHORTCUT, registerVisibilityShortcut } = require('./privacy/visibility');
 const { decodePracticeImage } = require('./capture/image');
 const { randomUUID } = require('node:crypto');
@@ -28,13 +28,15 @@ const {DEFAULT_FEATURES,CAPTURE_SHORTCUT,normalizeFeatures,requireFeature}=requi
 const {AiTiming}=require('./practice/timing');
 const aiTiming=new AiTiming();
 let features={...DEFAULT_FEATURES},captureShortcutRegistered=false;
+let localFeatures={...DEFAULT_FEATURES},managedConsent=false,managedPolicy=null,managedRefreshing=false,lastUninstallRequest=null;
+const {applyManagedFeatures}=require('./workspace/managed-features');
 function registerCaptureShortcut(){
   globalShortcut.unregister(CAPTURE_SHORTCUT);captureShortcutRegistered=false;
   if(features.screenshots&&features.captureShortcut)captureShortcutRegistered=globalShortcut.register(CAPTURE_SHORTCUT,()=>{
     if(!privacyGate.paused&&!screenshotBusy&&mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('go1:quick-capture');
   });
 }
-function featureSettings(){return {features:{...features},shortcut:CAPTURE_SHORTCUT,shortcutRegistered:captureShortcutRegistered,aiTiming:aiTiming.snapshot()};}
+function featureSettings(){return {features:{...features},managed:managedConsent,shortcut:CAPTURE_SHORTCUT,shortcutRegistered:captureShortcutRegistered,aiTiming:aiTiming.snapshot()};}
 let aiMode = 'local';
 let cloudLoginController;
 const { generateLiveGuidance, buildGuidanceMessages } = require('./practice/live-assist');
@@ -263,7 +265,7 @@ const modelDirectory = () => path.join(app.getPath('userData'), 'models');
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 let settingsWrite = Promise.resolve();
 function saveSettings() {
-  const settings = JSON.stringify({ features, aiMode, selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
+  const settings = JSON.stringify({ features:localFeatures, aiMode, selectedModel, captureProtection: contentProtection.enabled, hideDockDuringLive: liveDock.enabled,
     companion: { compact: companionCompact, surfaceOpacity: companionOpacity, bounds: companionPlacement } });
   settingsWrite = settingsWrite.catch(() => {}).then(async () => {
     const file = configPath();
@@ -341,6 +343,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     const saved = companionPreferences(prefs.companion);
     companionCompact = saved.compact; companionOpacity = saved.surfaceOpacity; companionPlacement = saved.bounds;
   } catch { /* defaults on fresh install */ }
+  localFeatures={...features};
   try {
     const file = await fs.readFile(profilePath(), 'utf8');
     if (file.length <= 16000) practiceProfile = normalizeProfile(JSON.parse(file));
@@ -672,10 +675,32 @@ ipcMain.handle('go1:features-get',event=>{onlyApp(event);privacyGate.assertAllow
 ipcMain.handle('go1:features-set',async(event,input)=>{
   onlyApp(event);privacyGate.assertAllowed();
   if(liveSession||liveStarting||activeController||assistController||coachController||screenshotController||screenshotBusy||cloudLoginController)throw new Error('Stop current recording or processing before changing features.');
-  features=normalizeFeatures(input);
-  if(!features.cloudAI){cloudClient.signOut();aiMode='local';}
+  localFeatures=normalizeFeatures(input);features=applyManagedFeatures(localFeatures,managedConsent?managedPolicy:null);
+  if(!features.cloudAI){if(!managedConsent)cloudClient.signOut();aiMode='local';}
   registerCaptureShortcut();await saveSettings();return featureSettings();
 });
+
+async function refreshManagedPolicy(){
+  if(!managedConsent||managedRefreshing||privacyGate.paused||liveSession||liveStarting||activeController||assistController||coachController||screenshotController||screenshotBusy||cloudLoginController)return;
+  managedRefreshing=true;const managementSession=cloudClient.token;
+  try{
+    const policy=await cloudClient.policy();
+    if(!managedConsent||cloudClient.token!==managementSession||!policy||privacyGate.paused||liveSession||liveStarting||activeController||assistController||coachController||screenshotController||screenshotBusy)return;
+    features=applyManagedFeatures(localFeatures,policy);managedPolicy=policy;registerCaptureShortcut();
+    if(!features.cloudAI)aiMode='local';
+    if(policy.uninstallRequest&&policy.uninstallRequest!==lastUninstallRequest){
+      lastUninstallRequest=policy.uninstallRequest;
+      if(process.platform==='darwin'&&app.isPackaged){
+        const choice=await dialog.showMessageBox(mainWindow,{type:'question',title:'Administrator uninstall request',message:'Your administrator has requested removal of GO1.',detail:'Move the application to Trash and quit? Your recordings and settings will be kept. You can decline.',buttons:['Keep GO1','Move GO1 to Trash'],defaultId:0,cancelId:0});
+        if(choice.response===1&&managedConsent&&cloudClient.token===managementSession&&!liveSession&&!liveStarting&&!activeController&&!assistController&&!coachController&&!screenshotController&&!screenshotBusy){
+          const bundle=path.resolve(path.dirname(process.execPath),'../..');if(!bundle.endsWith('.app'))throw new Error('Cannot locate application bundle.');
+          await fs.access(path.join(bundle,'Contents','Info.plist'));await shell.trashItem(bundle);app.quit();
+        }
+      }
+    }
+  }catch{/* Preserve last applied restrictions during network outages. */}finally{managedRefreshing=false;}
+}
+const managedTimer=setInterval(()=>void refreshManagedPolicy(),30000);managedTimer.unref();
 
 // A device session is kept in main-process memory only. Provider API keys remain on the server.
 ipcMain.handle('go1:cloud-status', async event => {
@@ -687,7 +712,7 @@ ipcMain.handle('go1:cloud-login', async (event,input={}) => {
   if (cloudLoginController || liveSession || liveStarting || activeController || assistController || coachController || screenshotController) throw new Error('Finish current processing before signing in.');
   const controller=new AbortController();cloudLoginController=controller;
   const timeout=setTimeout(()=>controller.abort(new Error('Sign-in timed out.')),15000);
-  try { await cloudClient.login(input.username,input.password,controller.signal); privacyGate.validate(ticket);aiMode='cloud';await saveSettings();return {signedIn:true,mode:aiMode}; }
+  try { if(input.origin)await cloudClient.connect(input.origin,input.password,controller.signal);else await cloudClient.login(input.username,input.password,controller.signal); privacyGate.validate(ticket);managedConsent=Boolean(input.origin&&input.manage===true);managedPolicy=null;features={...localFeatures};aiMode='cloud';await saveSettings();return {signedIn:true,mode:aiMode}; }
   catch(error){cloudClient.signOut();throw error;}
   finally{clearTimeout(timeout);if(cloudLoginController===controller)cloudLoginController=null;}
 });
@@ -696,7 +721,7 @@ ipcMain.handle('go1:cloud-mode', async (event,mode) => {
   if(mode==='cloud')requireFeature(features,'cloudAI');
   if(!['local','cloud','signout'].includes(mode))throw new Error('Invalid AI mode.');
   if(liveSession||liveStarting||activeController||assistController||coachController||screenshotController||cloudLoginController)throw new Error('Finish current processing before changing AI mode.');
-  if(mode==='signout')cloudClient.signOut();else aiMode=mode;
+  if(mode==='signout'){cloudClient.signOut();managedConsent=false;managedPolicy=null;features={...localFeatures};registerCaptureShortcut();}else aiMode=mode;
   await saveSettings();return {mode:aiMode};
 });
 async function generateConfiguredGuidance(options){

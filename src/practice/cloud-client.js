@@ -1,19 +1,33 @@
 'use strict';
 const PORTAL_ORIGIN = 'https://go1-release-desk.velvetywoodpecker16.chatgpt.site';
 class CloudClient {
-  constructor({fetchImpl=fetch}={}) { this.fetchImpl=fetchImpl; this.token=null; }
+  constructor({fetchImpl=fetch}={}) { this.fetchImpl=fetchImpl; this.token=null; this.origin=PORTAL_ORIGIN; }
   signOut(){this.token=null;}
+  async connect(origin,code,signal){
+    let url;try{url=new URL(origin);}catch{throw new Error('Enter the HTTPS address of your GO1 website.');}
+    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('Use an HTTPS website origin without a path.');
+    if(!/^[a-f0-9]{48}$/.test(code||''))throw new Error('Create a new connection code on your approved website account.');
+    const response=await this.fetchImpl(url.origin+'/api/accounts/device-redeem',{method:'POST',headers:{'Content-Type':'application/json',Origin:url.origin},body:JSON.stringify({code}),redirect:'error',signal:signal||AbortSignal.timeout(15000)});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||'Connection failed.');
+    if(!/^u_[a-f0-9]{64}$/.test(data.token||''))throw new Error('Invalid connection response.');
+    signal?.throwIfAborted();this.origin=url.origin;this.token=data.token;return {signedIn:true};
+  }
   async login(username,password,signal){
     if(typeof username!=='string'||typeof password!=='string'||username.length>160||!password||password.length>256)throw new Error('Enter your GO1 username and password.');
     const response=await this.fetchImpl(PORTAL_ORIGIN+'/api/device/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:PORTAL_ORIGIN},body:JSON.stringify({username,password}),redirect:'error',signal:signal||AbortSignal.timeout(15000)});
     const data=await response.json();if(!response.ok)throw new Error(data.error||'GO1 sign-in failed.');
     if(typeof data.token!=='string'||data.token.length>4096)throw new Error('Invalid GO1 sign-in response.');
-    signal?.throwIfAborted();this.token=data.token;
+    signal?.throwIfAborted();this.origin=PORTAL_ORIGIN;this.token=data.token;
     return {signedIn:true};
+  }
+  async policy(){
+    if(!this.token||this.origin===PORTAL_ORIGIN)return null;
+    const r=await this.fetchImpl(this.origin+'/api/accounts/policy',{headers:{Authorization:'Bearer '+this.token},redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw new Error('Device policy unavailable.');return (await r.json()).policy;
   }
   async status(){
     if(!this.token)return {signedIn:false,enabled:false};
-    const response=await this.fetchImpl(PORTAL_ORIGIN+'/api/ai/status',{headers:{Authorization:'Bearer '+this.token},redirect:'error',signal:AbortSignal.timeout(15000)});
+    const response=await this.fetchImpl(this.origin+'/api/ai/status',{headers:{Authorization:'Bearer '+this.token},redirect:'error',signal:AbortSignal.timeout(15000)});
     if(response.status===401){this.signOut();return {signedIn:false,enabled:false};}
     const data=await response.json();if(!response.ok)throw new Error(data.error||'Cloud AI status unavailable.');return {...data,signedIn:true};
   }
@@ -24,7 +38,7 @@ class CloudClient {
     const timer=setTimeout(()=>controller.abort(new Error('Cloud AI timed out.')),timeoutMs);let reader,response;
     const stopRead=()=>{if(reader)void reader.cancel().catch(()=>{});};controller.signal.addEventListener('abort',stopRead,{once:true});
     try{
-      response=await this.fetchImpl(PORTAL_ORIGIN+'/api/ai/generate',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.token},body:JSON.stringify({messages,...(imageBase64?{imageBase64}:{})}),redirect:'error',signal:controller.signal});
+      response=await this.fetchImpl(this.origin+'/api/ai/generate',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.token},body:JSON.stringify({messages,...(imageBase64?{imageBase64}:{})}),redirect:'error',signal:controller.signal});
       if(!response.ok){if(response.status===401)this.signOut();const data=await response.json().catch(()=>({}));throw new Error(data.error||`Cloud AI returned HTTP ${response.status}.`);}
       if(!response.body?.getReader)throw new Error('Cloud AI returned no stream.');controller.signal.throwIfAborted();reader=response.body.getReader();
       const decoder=new TextDecoder();let pending='',answer='',done=false,bytes=0;

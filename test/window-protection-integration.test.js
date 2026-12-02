@@ -65,7 +65,7 @@ async function boot(preferences = {}, overrides = {}) {
   };
   vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
     require: requireMock, __dirname: path.dirname(mainPath), process: { platform: 'darwin', env: {} },
-    console, AbortController, setTimeout, clearTimeout
+    console, AbortController, setTimeout, clearTimeout, setInterval: () => ({unref(){}})
   }, { filename: mainPath });
   if (ready) await ready();
   const invoke = (channel, payload, sender = windows[0].webContents) => handlers.get(channel)({ sender }, payload);
