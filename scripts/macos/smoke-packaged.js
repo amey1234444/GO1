@@ -424,6 +424,25 @@ async function main() {
     assert.equal(connected.id,fixtureId);assert.equal(connected.input,'ready');assert.equal(connected.info.activity.liveSession,true);
     return { retainedSession:true, reconnected:true, acquisition:'synthetic MediaStream; not hardware permission coverage' };
   });
+  await record('Opt-in automatic guidance reaches real local AI once and cancels pending work', async () => {
+    await inputPage.evaluate(`(() => {
+      document.getElementById('automaticAnswers').checked = true;
+      updateAssistCandidate({segments:[{text:'What is one benefit of gradual software deployment?'}]});
+      return true;
+    })()`);
+    await until(async () => await inputPage.evaluate("!assistRunning && document.getElementById('assistStatus').textContent.startsWith('Guidance ready')"), 120000);
+    const answer = await inputPage.evaluate("document.getElementById('assistOutput').textContent");
+    assert.ok(answer.trim().length > 10);
+    assert.equal(await inputPage.evaluate('automaticGate.count'), 1);
+    await inputPage.evaluate("updateAssistCandidate({segments:[{text:'What is one benefit of gradual software deployment?'}]});true");
+    await delay(2000);
+    assert.equal(await inputPage.evaluate('automaticGate.count'), 1, 'Repeated transcript must not cause another AI request');
+    await inputPage.evaluate("updateAssistCandidate({segments:[{text:'How do indexes improve database queries?'}]});document.getElementById('assistCancel').click();true");
+    await delay(2000);
+    assert.equal(await inputPage.evaluate('automaticGate.count'), 1);
+    assert.equal(await inputPage.evaluate("document.getElementById('automaticAnswers').checked"), false);
+    return { generatedAnswer: answer, requests: 1, deduplicated: true, cancelDisablesAutomatic: true, questionFixture: 'Injected detected question; real provider and renderer scheduling' };
+  });
   await record('Native worker exit recovers on the next speech without closing the live session', async () => {
     const entries=(await run('ps',['-axo','pid=,command='])).stdout.split('\n');
     const ids=entries.map(line=>line.trim().match(/^(\d+)\s+(.+)$/)).filter(match=>match && match[2].startsWith(native+'/whisper-server')).map(match=>Number(match[1]));

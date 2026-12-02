@@ -287,7 +287,7 @@ async function startLive(stream) {
     throw new Error('Presentation privacy mode is active; recording is disabled.');
   }
   state.liveId = id;
-  resetLiveAssist('Listening for a question... AI guidance requires a separate click.');
+  resetLiveAssist($('automaticAnswers').checked ? 'Listening for a question… automatic guidance enabled.' : 'Listening for a question… review and click to request guidance.');
   try {
     const context = new AudioContext();
     state.audioContext = context;
