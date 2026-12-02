@@ -2,8 +2,18 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('go1', Object.freeze({
+  cloudStatus: () => ipcRenderer.invoke('go1:cloud-status'),
+  cloudLogin: input => ipcRenderer.invoke('go1:cloud-login', input),
+  cloudMode: mode => ipcRenderer.invoke('go1:cloud-mode', mode),
+  importDocument: payload => ipcRenderer.invoke('go1:document-import',payload),
+  workspaceList: () => ipcRenderer.invoke('go1:workspace-list'),
+  workspacePut: (kind, item) => ipcRenderer.invoke('go1:workspace-put', { kind, item }),
+  workspaceDelete: (kind, id) => ipcRenderer.invoke('go1:workspace-delete', { kind, id }),
   visibilityInfo: () => ipcRenderer.invoke('go1:visibility-info'),
   toggleVisibility: () => ipcRenderer.invoke('go1:visibility-toggle'),
+  featureSettings: () => ipcRenderer.invoke('go1:features-get'),
+  setFeatureSettings: value => ipcRenderer.invoke('go1:features-set',value),
+  onCaptureShortcut: callback => {const listener=()=>callback();ipcRenderer.on('go1:quick-capture',listener);return()=>ipcRenderer.removeListener('go1:quick-capture',listener);},
   captureDisplays: () => ipcRenderer.invoke('go1:capture-displays'),
   captureDisplay: id => ipcRenderer.invoke('go1:capture-display', id),
   saveImage: image => ipcRenderer.invoke('go1:image-save', image),
@@ -43,7 +53,7 @@ contextBridge.exposeInMainWorld('go1', Object.freeze({
   cancelPracticeFeedback: () => ipcRenderer.invoke('go1:coach-cancel'),
   onCoachChunk: callback => { const cb = (_event, data) => callback(data); ipcRenderer.on('go1:coach-chunk', cb); return () => ipcRenderer.removeListener('go1:coach-chunk', cb); },
   openReview: result => ipcRenderer.invoke('go1:review-open', result),
-  sendLiveChunk: (id, pcm) => ipcRenderer.send('go1:live-frame', { id, pcm }),
+  sendLiveChunk: (id, pcm, source) => ipcRenderer.send('go1:live-frame', { id, pcm, source }),
   stopLive: id => ipcRenderer.invoke('go1:live-stop', id),
   cancelLive: id => ipcRenderer.invoke('go1:live-cancel', id),
   onAudioHealth: callback => { const cb = (_event, data) => callback(data); ipcRenderer.on('go1:audio-health', cb); return () => ipcRenderer.removeListener('go1:audio-health', cb); },

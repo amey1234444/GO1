@@ -11,17 +11,35 @@ let coachRunning = false;
 let assistRunning = false;
 let assistRequestEpoch = 0;
 let assistQuestionEdited = false;
+const automaticGate = new window.AutomaticAnswerGate();
+let automaticTimer;
+function cancelAutomatic() { clearTimeout(automaticTimer); automaticTimer = null; }
+function scheduleAutomatic(question) {
+  cancelAutomatic();
+  if (!$('automaticAnswers').checked) return;
+  const id = state.liveId;
+  automaticTimer = setTimeout(() => {
+    automaticTimer = null;
+    if (id !== state.liveId || !state.recording || state.stopping || state.privacyActive ||
+        assistRunning || assistQuestionEdited || !$('automaticAnswers').checked ||
+        !$('assistConsent').checked || $('assistQuestion').value !== question) return;
+    if (automaticGate.claim(question)) $('assistGenerate').click();
+    else $('assistStatus').textContent = 'Automatic guidance paused: duplicate question, cooldown, or session limit. Manual guidance remains available.';
+  }, 1600);
+}
 
 function updateAssistAvailability() {
   const live = !state.privacyActive && Boolean(state.liveId) && state.recording && !state.stopping;
   const permitted = $('assistConsent').checked;
-  $('assistConsent').disabled = state.recording || state.starting || state.privacyActive;
+  $('automaticAnswers').disabled = !permitted || state.privacyActive || state.stopping || window.GO1Features?.liveGuidance === false;
+  $('assistConsent').disabled = state.recording || state.starting || state.privacyActive || window.GO1Features?.liveGuidance===false;
   $('showCompanionButton').disabled = !live || state.privacyActive;
   $('assistQuestion').disabled = !live || state.privacyActive;
   $('assistGenerate').disabled = !live || !permitted || assistRunning || $('assistQuestion').value.trim().length < 4;
   $('assistCancel').hidden = !assistRunning;
 }
 function resetLiveAssist(reason = 'Start a live session and enable permitted guidance.') {
+  cancelAutomatic();automaticGate.reset();
   assistRequestEpoch++;
   assistRunning = false;
   assistQuestionEdited = false;
@@ -37,7 +55,10 @@ function updateAssistCandidate(result) {
   if (candidate.text && candidate.detected) {
     $('assistQuestion').value = candidate.text;
     void window.go1.setCompanionQuestion(candidate.text).catch(() => {});
-    $('assistStatus').textContent = 'Possible question recognized. Review it and request help only if authorized.';
+    $('assistStatus').textContent = $('automaticAnswers').checked?'Question detected. Automatic guidance scheduled.':'Possible question recognized. Review it and request help only if authorized.';
+    scheduleAutomatic(candidate.text);
+  } else {
+    cancelAutomatic();
   }
   updateAssistAvailability();
 }
@@ -56,7 +77,7 @@ function renderCaptureState() {
   if (state.privacyActive) { label = 'Privacy mode · stopped'; kind = 'privacy'; }
   else if (state.starting) { label = 'Requesting audio permission'; kind = 'pending'; }
   else if (state.recording) {
-    label = $('sourceSelect').value === 'system' ? 'Recording system audio' : 'Recording microphone';
+    label = $('sourceSelect').value === 'both' ? 'Recording microphone + system' : $('sourceSelect').value === 'system' ? 'Recording system audio' : 'Recording microphone';
     kind = 'recording';
   }
   indicator.textContent = label;
@@ -79,7 +100,7 @@ function renderAudioHealth(health) {
     frames.textContent = '—'; signal.textContent = '—'; gaps.textContent = '—';
     return;
   }
-  source.textContent = health.source === 'system' ? 'System playback · 16 kHz' : 'Microphone · 16 kHz';
+  source.textContent = health.source === 'both' ? 'Microphone + playback · 16 kHz' : health.source === 'system' ? 'System playback · 16 kHz' : 'Microphone · 16 kHz';
   frames.textContent = `${health.frames} frames · ${(health.audioDurationMs / 1000).toFixed(1)}s`;
   signal.textContent = `RMS ${health.rms} · clipping ${health.clippedPercent}%`;
   gaps.textContent = health.longArrivalGaps ? `${health.longArrivalGaps} possible transport stalls` : 'No long arrival gaps';
@@ -128,29 +149,32 @@ async function reviewPractice(result) {
 }
 function showError(error) {
   if (state.privacyActive) return;
+  if ($('workspaceError')) { $('workspaceError').hidden = false; $('workspaceError').textContent = error instanceof Error ? error.message : String(error); }
   $('errorBox').hidden = false;
   $('errorBox').textContent = error instanceof Error ? error.message : String(error);
   setStatus('Something went wrong');
 }
-function hideError() { $('errorBox').hidden = true; }
+function hideError() { $('errorBox').hidden = true; if ($('workspaceError')) { $('workspaceError').hidden = true; $('workspaceError').textContent = ''; } }
 function renderSetup(status) {
   // macOS currently provides explicit system playback capture. Windows offers
   // microphone and imported-file transcription until a supported audio path is built.
   const systemOption = $('sourceSelect').querySelector('option[value="system"]');
   if (systemOption) systemOption.disabled = status.systemAudioSupported === false;
-  if (status.systemAudioSupported === false && $('sourceSelect').value === 'system') $('sourceSelect').value = 'microphone';
+  const bothOption = $('sourceSelect').querySelector('option[value="both"]');
+  if (bothOption) bothOption.disabled = status.systemAudioSupported === false;
+  if (status.systemAudioSupported === false && $('sourceSelect').value !== 'microphone') $('sourceSelect').value = 'microphone';
   $('recordSourceHelp').textContent = status.systemAudioSupported === false
     ? 'Windows: microphone or imported audio only. System playback capture is not yet available. Recording requires consent.'
     : 'Mac system playback requires macOS 14.2+ and recording permission. GO1 does not save display video.';
   $('setupAlert').hidden = status.ready && Boolean(status.whisperServer);
-  $('modelSelect').value = status.selectedModel || 'small';
+  $('modelSelect').value = status.selectedModel || 'base-q5_1';
   const installed = status.models?.[status.selectedModel]?.installed;
-  if (!state.modelDownloading) $('modelProgress').textContent = installed ? `Selected model: ${status.selectedModel} (installed).` : `Selected model: ${status.selectedModel} (download required).`;
+  if (!state.modelDownloading) $('modelProgress').textContent = installed ? `Selected: ${status.selectedModel} · ${status.models?.[status.selectedModel]?.source === 'bundled' ? 'included with GO1 · ready offline' : 'installed on this device'}.` : `Selected model: ${status.selectedModel} (download required).`;
   if (!status.ready || !status.whisperServer) {
     const missingTools = [!status.ffmpeg && 'FFmpeg', !status.ffprobe && 'FFprobe', !status.whisper && 'whisper-cli', !status.whisperServer && 'whisper-server'].filter(Boolean);
     $('setupMessage').textContent = missingTools.length
       ? `Missing tools: ${missingTools.join(', ')}. ${status.platform === 'win32' ? 'Run PowerShell scripts/setup-windows.ps1 and follow its dependency instructions' : 'Reinstall the latest bundled Mac DMG, or run scripts/setup-macos.sh for a source checkout'}, then press Recheck.`
-      : 'One-time setup: choose a speech model below and click Install / select. Base is a smaller download; Small is the default. The recording tools are already included.';
+      : 'One-time setup: choose a speech model below and click Install / select. The Mac DMG includes Base Compact. Larger models are optional. The recording tools are already included.';
   }
   $('recordButton').disabled = !status.ready || !status.whisperServer || state.busy;
   $('transcribeFileButton').disabled = !status.ready || !state.file || state.busy;
@@ -183,7 +207,7 @@ function selectFile(file) {
   setStatus('Audio file selected');
 }
 function formatClock(ms) { const total = Math.floor(ms / 1000); return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`; }
-function stopTracks() { state.stream?.getTracks().forEach(track => track.stop()); state.stream = null; }
+function stopTracks() { window.GO1Capture.release(state.stream); state.stream = null; }
 function stopClock() { clearInterval(state.timer); state.timer = null; }
 function setBusy(busy) {
   state.busy = busy;
@@ -216,7 +240,7 @@ function renderResult(result, live = false) {
   for (const segment of [...result.segments, ...(live ? result.provisional || [] : [])]) {
     const row = document.createElement('div'); row.className = 'segment' + (live && (result.provisional || []).includes(segment) ? ' provisional' : '');
     const time = document.createElement('time'); time.textContent = formatClock(segment.startMs); time.setAttribute('datetime', `PT${segment.startMs / 1000}S`);
-    const text = document.createElement('p'); text.textContent = segment.text;
+    const text = document.createElement('p'); text.textContent = (segment.speaker?'['+segment.speaker+'] ':'')+segment.text;
     row.append(time, text); list.appendChild(row);
   }
   $('copyButton').disabled = !result.text;
@@ -263,24 +287,12 @@ async function startLive(stream) {
     throw new Error('Presentation privacy mode is active; recording is disabled.');
   }
   state.liveId = id;
-  resetLiveAssist('Listening for a question... AI guidance requires a separate click.');
+  resetLiveAssist($('automaticAnswers').checked ? 'Listening for a question… automatic guidance enabled.' : 'Listening for a question… review and click to request guidance.');
   try {
     const context = new AudioContext();
     state.audioContext = context;
     await context.audioWorklet.addModule('./pcm-worklet.js');
-    const source = context.createMediaStreamSource(stream);
-    const processor = new AudioWorkletNode(context, 'go1-pcm16-resampler');
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    source.connect(processor).connect(gain).connect(context.destination);
-    state.worklet = processor;
-    state.workletSource = source;
-    state.silenceGain = gain;
-    processor.port.onmessage = event => {
-      if (state.privacyActive || id !== state.liveId) return;
-      if (event.data?.type === 'level') { renderAudioLevel(event.data.rms); return; }
-      if (event.data?.type === 'pcm') window.go1.sendLiveChunk(id, event.data.bytes);
-    };
+    wireLiveSources(stream,id);
     watchLiveInput(state.stream, id);
     context.onstatechange = () => {
       if (state.liveId !== id || state.stopping || state.privacyActive) return;
@@ -298,10 +310,41 @@ async function startLive(stream) {
   }
 }
 
+function createLiveNodes(stream, id) {
+  const context = state.audioContext;
+  const channels = window.GO1Capture.channels(stream);
+  const inputs = channels.length ? channels : [{ stream, source: undefined }];
+  const nodes = [];
+  try {
+    for (const input of inputs) {
+      const source = context.createMediaStreamSource(new MediaStream(input.stream.getAudioTracks()));
+      const processor = new AudioWorkletNode(context, 'go1-pcm16-resampler');
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      processor.port.onmessage = event => {
+        if (state.privacyActive || id !== state.liveId) return;
+        if (event.data?.type === 'level') { renderAudioLevel(event.data.rms); return; }
+        if (event.data?.type === 'pcm') window.go1.sendLiveChunk(id, event.data.bytes, input.source);
+      };
+      nodes.push({ source, processor, gain });
+    }
+    return nodes;
+  } catch (error) { disconnectNodes(nodes); throw error; }
+}
+function connectLiveNodes(nodes) {
+  for (const node of nodes) node.source.connect(node.processor).connect(node.gain).connect(state.audioContext.destination);
+  state.liveNodes = nodes;
+  state.worklet = nodes[0]?.processor;
+  state.workletSource = nodes[0]?.source;
+  state.silenceGain = nodes[0]?.gain;
+}
+function wireLiveSources(stream, id) { connectLiveNodes(createLiveNodes(stream, id)); }
+function disconnectNodes(nodes) {
+  for (const node of nodes || []) { node.source.disconnect(); node.processor.disconnect(); node.gain.disconnect(); }
+}
+function disconnectLiveNodes() { disconnectNodes(state.liveNodes); state.liveNodes = []; }
 async function flushLiveAudio() {
-  const processor = state.worklet;
-  if (!processor) return;
-  await new Promise(resolve => {
+  await Promise.all((state.liveNodes||[]).map(({processor})=>new Promise(resolve => {
     const oldHandler = processor.port.onmessage;
     let done = false;
     const finish = () => { if (done) return; done = true; clearTimeout(timeout); processor.port.onmessage = oldHandler; resolve(); };
@@ -311,10 +354,12 @@ async function flushLiveAudio() {
     };
     const timeout = setTimeout(finish, 1000);
     processor.port.postMessage({ type: 'flush' });
-  });
+  })));
 }
 
 async function cleanupLive() {
+  disconnectLiveNodes();
+  cancelAutomatic();$('automaticAnswers').checked=false;
   $('reconnectAudioButton').hidden = true;
   if (state.audioContext) state.audioContext.onstatechange = null;
   state.workletSource?.disconnect();
@@ -330,27 +375,15 @@ async function cleanupLive() {
 }
 
 async function acquireCaptureStream() {
-    const system = $('sourceSelect').value === 'system';
-    let stream;
-    if (system) {
-      await window.go1.prepareSystemAudio();
-      if (state.privacyActive) throw new Error('Recording was cancelled.');
-      stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
-      const audioTrack = stream.getAudioTracks()[0];
-      if (!audioTrack || audioTrack.readyState !== 'live') {
-        stream.getTracks().forEach(t => t.stop());
-        throw new Error('System audio unavailable. Grant System Audio Recording permission in macOS Privacy & Security, then restart GO1.');
-      }
-      // Display video is not used, rendered or saved; disable frames immediately.
-      stream.getVideoTracks().forEach(t => { t.enabled = false; });
-    } else {
-      if (!await window.go1.requestMicrophone()) throw new Error('Microphone access denied. Enable it in System Settings → Privacy & Security → Microphone.');
-      if (state.privacyActive) throw new Error('Recording was cancelled.');
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }, video: false });
-    }
-    if (state.privacyActive) { stream.getTracks().forEach(track => track.stop()); throw new Error('Recording was cancelled.'); }
-    return stream;
+  const epoch = privacyEpoch;
+  return window.GO1Capture.acquire({
+    source: $('sourceSelect').value, deviceId: $('microphoneDevice')?.value || '',
+    requestMicrophone: () => window.go1.requestMicrophone(), prepareSystemAudio: () => window.go1.prepareSystemAudio(),
+    mediaDevices: navigator.mediaDevices, allowed: () => !state.privacyActive && epoch === privacyEpoch,
+    AudioContextImpl: AudioContext, MediaStreamImpl: MediaStream
+  });
 }
+
 function currentInputState() {
   const tracks = state.stream?.getAudioTracks() || [];
   if (!tracks.length || tracks.some(track => track.readyState !== 'live')) return 'disconnected';
@@ -380,24 +413,31 @@ async function reconnectLiveAudio() {
   const id = state.liveId;
   state.reconnecting = true;
   $('reconnectAudioButton').disabled = true;
-  let replacement, source;
+  let replacement, replacementNodes, previousNodes;
   try {
     replacement = await acquireCaptureStream();
     if (state.liveId !== id || state.stopping || state.privacyActive || !state.audioContext) throw new Error('Recording was cancelled.');
-    source = state.audioContext.createMediaStreamSource(new MediaStream(replacement.getAudioTracks()));
-    source.connect(state.worklet);
+    replacementNodes = createLiveNodes(replacement, id);
+    await flushLiveAudio();
+    if (state.liveId !== id || state.stopping || state.privacyActive || !state.audioContext) throw new Error('Recording was cancelled.');
+    previousNodes = state.liveNodes;
+    disconnectLiveNodes();
+    connectLiveNodes(replacementNodes);
     await state.audioContext.resume();
     if (state.liveId !== id || state.stopping || state.privacyActive) throw new Error('Recording was cancelled.');
     const previous = state.stream;
-    state.workletSource?.disconnect();
-    state.workletSource = source;
+
     state.stream = replacement;
     watchLiveInput(replacement, id);
-    previous?.getTracks().forEach(track => track.stop());
-    replacement = null; source = null;
+    window.GO1Capture.release(previous);
+    replacement = null; replacementNodes = null; previousNodes = null;
     hideError(); notifyInput(currentInputState()); setStatus('Audio reconnected. Session continues.', 'active');
   } catch (error) {
-    source?.disconnect(); replacement?.getTracks().forEach(track => track.stop());
+    disconnectNodes(replacementNodes);
+    window.GO1Capture.release(replacement);
+    if (previousNodes && !state.privacyActive && !state.stopping && state.liveId === id && state.audioContext) {
+      connectLiveNodes(previousNodes);
+    }
     if (!state.privacyActive && state.liveId === id) showError(error);
   } finally {
     state.reconnecting = false;
@@ -409,6 +449,7 @@ $('reconnectAudioButton').addEventListener('click', reconnectLiveAudio);
 async function startRecording() {
   if (state.privacyActive || state.starting || state.recording || state.stopping || state.busy) return;
   state.starting = true;
+  window.dispatchEvent(new Event('go1-capture-starting'));
   $('recordButton').disabled = true;
   renderCaptureState();
   hideError();
@@ -419,7 +460,7 @@ async function startRecording() {
     return showError(!setup.ready || !setup.whisperServer ? 'Install the local transcription engine and whisper-server first.' : 'This Electron version does not support MediaRecorder.');
   }
   try {
-    const system = $('sourceSelect').value === 'system';
+    const system = $('sourceSelect').value !== 'microphone';
     const stream = await acquireCaptureStream();
     const audioStream = new MediaStream(stream.getAudioTracks());
     state.stream = stream;
@@ -558,6 +599,7 @@ function getExportContent(format, result) {
 // The app does not continue recording, transcribing, or answering while protected.
 async function enablePresentationPrivacy() {
   if (state.privacyActive || state.privacyTransition) return;
+  window.dispatchEvent(new Event('go1-workspace-mask'));
   state.privacyActive = true; // synchronous guard against late microphone permissions and UI updates
   coachRunning = false;
   void window.go1.cancelLiveGuidance();
@@ -622,7 +664,7 @@ async function enablePresentationPrivacy() {
     clearInsights();
     $('transcriptBody').textContent = '';
     $('segmentList').replaceChildren();
-    $('errorBox').hidden = true;
+    hideError();
     $('processingPane').hidden = true;
     $('exportMenu').hidden = true;
     $('privacyCurtainStatus').textContent = 'Microphone and playback capture stopped. Private transcripts cleared.';
@@ -667,15 +709,19 @@ function practiceProfileFromForm() {
     jobDescription: $('studioJobDescription').value,
     language: $('studioLanguage').value,
     mode: $('studioMode').value,
-    model: $('studioModel').value
+    model: $('studioModel').value,
+    answerFormat: $('answerFormat').value, answerLength: $('answerLength').value, answerTone: $('answerTone').value,
+    instructions: $('answerInstructions').value, materialIds: window.GO1Library?.selectedIds() || []
   };
 }
 function populatePracticeProfile(profile) {
   for (const [id, key] of [
     ['studioRole','role'], ['studioRoleDescription','roleDescription'],
     ['studioJobDescription','jobDescription'], ['studioLanguage','language'],
-    ['studioMode','mode'], ['studioModel','model']
+    ['studioMode','mode'], ['studioModel','model'], ['answerFormat','answerFormat'],
+    ['answerLength','answerLength'], ['answerTone','answerTone'], ['answerInstructions','instructions']
   ]) if (typeof profile?.[key] === 'string') $(id).value = profile[key];
+  window.dispatchEvent(new CustomEvent('go1-profile-loaded', { detail: profile }));
 }
 function updateStudioState() {
   const locked = state.privacyActive || state.recording || state.starting || state.stopping || state.busy;
@@ -695,8 +741,9 @@ async function saveStudioProfile() {
   $('studioStatus').textContent = `Saved ${result.role} context locally.`;
   return result;
 }
-$('assistConsent').addEventListener('change', updateAssistAvailability);
-$('assistQuestion').addEventListener('input', () => { assistQuestionEdited = true; updateAssistAvailability(); void window.go1.setCompanionQuestion($('assistQuestion').value).catch(() => {}); });
+$('assistConsent').addEventListener('change', () => { cancelAutomatic(); if (!$('assistConsent').checked) $('automaticAnswers').checked = false; updateAssistAvailability(); });
+$('automaticAnswers').addEventListener('change', () => { cancelAutomatic(); if (!$('automaticAnswers').checked) void window.go1.cancelLiveGuidance().catch(() => {}); });
+$('assistQuestion').addEventListener('input', () => { assistQuestionEdited = true; cancelAutomatic(); updateAssistAvailability(); void window.go1.setCompanionQuestion($('assistQuestion').value).catch(() => {}); });
 $('showCompanionButton').addEventListener('click', async () => {
   if (!state.recording || state.privacyActive) return;
   try { await window.go1.showCompanion(); } catch (error) { $('assistStatus').textContent = String(error.message || error); }
@@ -710,12 +757,12 @@ $('assistGenerate').addEventListener('click', async () => {
   const privacyAtRequest = privacyEpoch;
   $('assistOutput').hidden = false;
   $('assistOutput').textContent = '';
-  $('assistStatus').textContent = 'Requesting local Ollama talking points...';
+  $('assistStatus').textContent = 'Requesting AI talking points...';
   updateAssistAvailability();
   try {
     const answer = await window.go1.generateLiveGuidance({question, context: state.result?.text?.slice(-10000) || ''});
     if (epoch === assistRequestEpoch && privacyAtRequest === privacyEpoch && !state.privacyActive) {
-      $('assistOutput').textContent = answer.guidance;
+      window.GO1RichText.render($('assistOutput'), answer.guidance);
       $('assistStatus').textContent = 'Guidance ready. Verify accuracy before relying on it.';
     }
   } catch (error) {
@@ -725,6 +772,7 @@ $('assistGenerate').addEventListener('click', async () => {
   }
 });
 $('assistCancel').addEventListener('click', () => {
+  cancelAutomatic();$('automaticAnswers').checked=false;
   assistRequestEpoch++;
   assistRunning = false;
   void window.go1.cancelLiveGuidance();
@@ -753,7 +801,7 @@ $('studioForm').addEventListener('submit', async event => {
     if (!setup.ready || !setup.whisperServer) throw new Error('Install a multilingual Whisper model before launching.');
     chooseMode('record');
     // Preserve an explicitly selected audio source; never switch to call audio automatically.
-    if (!['microphone','system'].includes($('sourceSelect').value)) $('sourceSelect').value = 'microphone';
+    if (!['microphone','system','both'].includes($('sourceSelect').value)) $('sourceSelect').value = 'microphone';
     $('languageSelect').value = saved.language;
     $('liveToggle').checked = true;
     $('translateToggle').checked = false;
@@ -770,10 +818,10 @@ $('studioForm').addEventListener('submit', async event => {
   finally { updateStudioState(); }
 });
 $('checkCoachButton').addEventListener('click', async () => {
-  $('studioAiStatus').textContent = 'Checking Ollama on localhost...';
+  $('studioAiStatus').textContent = 'Checking selected AI service...';
   try {
     const status = await window.go1.localCoachStatus();
-    $('studioAiStatus').textContent = status.online
+    $('studioAiStatus').textContent = status.cloud ? status.message : status.online
       ? `Ollama online · ${status.models.length} model(s): ${status.models.slice(0, 4).join(', ') || 'none installed'}`
       : status.message || 'Ollama unavailable.';
   } catch (error) { $('studioAiStatus').textContent = error.message || String(error); }
@@ -784,7 +832,7 @@ $('generateFeedbackButton').addEventListener('click', async () => {
   const epoch = privacyEpoch;
   $('feedbackOutput').textContent = '';
   $('feedbackOutput').hidden = false;
-  $('feedbackStatus').textContent = 'Local AI coaching in progress...';
+  $('feedbackStatus').textContent = 'AI coaching in progress...';
   $('cancelFeedbackButton').hidden = false;
   updateCoachAvailability();
   try {
@@ -792,7 +840,7 @@ $('generateFeedbackButton').addEventListener('click', async () => {
     if (epoch !== privacyEpoch || state.privacyActive) return;
     const result = await window.go1.getPracticeFeedback(state.result.text);
     if (epoch === privacyEpoch && !state.privacyActive) {
-      $('feedbackOutput').textContent = result.feedback;
+      window.GO1RichText.render($('feedbackOutput'), result.feedback);
       $('feedbackStatus').textContent = 'Practice feedback complete. Review critically; AI can make mistakes.';
     }
   } catch (error) { if (epoch === privacyEpoch && !state.privacyActive) $('feedbackStatus').textContent = String(error.message || error); }

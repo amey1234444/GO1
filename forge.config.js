@@ -24,7 +24,10 @@ if (process.platform === 'darwin' && process.env.GO1_BUNDLE_NATIVE === '1') {
       throw new Error('Missing native executable ' + name + '. Run scripts/build-macos-native.sh.');
     }
   }
-  packagerConfig.extraResource = [dir];
+  const models = path.join(__dirname, 'build/models');
+  const { modelState } = require('./src/transcription/models');
+  if (!modelState(models, undefined, null)['base-q5_1'].installed) throw new Error('Bundled speech model missing. Run node scripts/bundle-speech-model.js.');
+  packagerConfig.extraResource = [dir, models];
 }
 if (signing) {
   if (!process.env.APPLE_ID || !process.env.APPLE_APP_SPECIFIC_PASSWORD || !process.env.APPLE_TEAM_ID) {
@@ -57,8 +60,13 @@ if (process.platform === 'darwin' && !signing) {
 }
 module.exports = {
   packagerConfig,
+  hooks: { generateAssets: async () => { require('./scripts/prepare-document-assets'); } },
   makers: [
-    { name: '@electron-forge/maker-dmg', platforms: ['darwin'], config: { format: 'UDBZ' } },
+    { name: '@electron-forge/maker-dmg', platforms: ['darwin'], config: { format: 'UDBZ', additionalDMGOptions:{window:{size:{width:640,height:600}}}, contents: options => [
+      {x:192,y:344,type:'file',path:options.appPath}, {x:448,y:344,type:'link',path:'/Applications'},
+      {x:192,y:480,type:'file',path:path.join(__dirname,'scripts/macos/install-go1.sh')},
+      {x:448,y:480,type:'file',path:path.join(__dirname,'scripts/macos/INSTALL.txt')}
+    ] } },
     { name: '@electron-forge/maker-wix', platforms: ['win32'], config: {
       manufacturer: 'GO1 Project',
       description: 'Local, privacy-first multilingual transcription',

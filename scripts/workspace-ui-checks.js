@@ -1,0 +1,63 @@
+'use strict';
+const assert = require('node:assert/strict');
+async function verifyWorkspace(api, until, screenshot = async () => {}) {
+  await until(() => api("Boolean(window.GO1Library && window.GO1RichText && document.querySelector('#materialChoices p'))"));
+  for(const [name,bytes] of [['fixture.pdf',require('../test/document-fixtures').pdf()],['fixture.docx',require('../test/document-fixtures').docx()]]){const extracted=await api(`window.go1.importDocument({name:${JSON.stringify(name)},bytes:Uint8Array.from(atob(${JSON.stringify(bytes.toString('base64'))}),x=>x.charCodeAt(0)).buffer})`);assert.match(extracted,/GO1.*document test/);if(name.endsWith('.docx'))assert.match(extracted,/नमस्ते/);}
+  const errors = await api(`(async () => {
+    window.__workspaceErrors=[]; window.addEventListener('error',e=>window.__workspaceErrors.push(e.message));
+    showWorkspaceView('materials'); document.getElementById('newMaterial').click();
+    document.getElementById('materialTitle').value='Release test resume';
+    document.getElementById('materialText').value='Built Java services with PostgreSQL indexes.';
+    document.getElementById('materialForm').requestSubmit(); return true;
+  })()`); assert.equal(errors,true);
+  await until(() => api("document.getElementById('materialList').textContent.includes('Release test resume')"));
+  await screenshot('workspace-materials');
+  await api(`(() => { showWorkspaceView('home'); document.querySelector('#materialChoices input').click();
+    document.getElementById('answerLength').value='detailed'; document.getElementById('answerTone').value='technical';
+    document.getElementById('savePracticeButton').click(); return true; })()`);
+  await until(async()=> (await api('window.go1.loadPracticeProfile()')).answerLength==='detailed');
+  await api(`(() => {showWorkspaceView('roles');document.getElementById('roleName').value='Release test role';document.getElementById('saveRole').click();return true;})()`);
+  await until(() => api("document.getElementById('roleList').textContent.includes('Release test role')"));
+  await screenshot('workspace-roles');
+  await api(`(() => { showWorkspaceView('records'); document.getElementById('saveRecord').click(); return true; })()`);
+  await until(() => api("document.getElementById('libraryStatus').textContent.includes('Finish a recording')"));
+  await api(`(() => { renderResult({text:'I used SQL indexes for efficient lookups.',segments:[{text:'I used SQL indexes for efficient lookups.',startMs:0,endMs:4000}],durationMs:4000,language:'en'});
+    document.getElementById('recordTitle').value='Release test session';document.getElementById('saveRecord').click();return true; })()`);
+  await until(() => api("document.getElementById('recordList').textContent.includes('Release test session')"));
+  await api("document.querySelector('#recordList button').click();true");
+  assert.match(await api("document.getElementById('recordDetail').textContent"),/SQL indexes/);
+  await screenshot('workspace-records');
+  const rich = await api(`(() => { const el=document.createElement('div');window.GO1RichText.render(el,'# Heading\\n- **Point**\\n<script>alert(1)</script>\\n\`\`\`js\\nx < 5\\n\`\`\`');return {scripts:el.querySelectorAll('script').length,strong:el.querySelectorAll('strong').length,text:el.textContent};})()`);
+  assert.equal(rich.scripts,0);assert.equal(rich.strong,1);assert.match(rich.text,/<script>/);
+  await api(`(() => {showWorkspaceView('settings'); document.getElementById('cloudConsent').checked=true; document.getElementById('aiMode').value='cloud';document.getElementById('aiMode').dispatchEvent(new Event('change'));return true;})()`);
+  await until(() => api("window.GO1CloudMode==='cloud' && document.getElementById('cloudStatus').textContent.includes('Sign in')"));
+  await api(`(() => {document.getElementById('aiMode').value='local';document.getElementById('aiMode').dispatchEvent(new Event('change'));document.getElementById('cloudPassword').value='test-only-private-input';return true;})()`);
+  await until(() => api("window.GO1CloudMode==='local'"));
+  const originalFeatures=(await api('window.go1.featureSettings()')).features;
+  await api("document.getElementById('feature-screenshots').checked=false;document.getElementById('feature-cloudAI').checked=false;document.getElementById('featureForm').requestSubmit();true");
+  await until(async()=>!(await api('window.go1.featureSettings()')).features.screenshots);
+  assert.equal(await api("window.go1.captureDisplay('invalid').then(()=>false,e=>e.message.includes('disabled'))"),true);
+  assert.equal(await api("window.go1.cloudMode('cloud').then(()=>false,e=>e.message.includes('disabled'))"),true);
+  await api('window.go1.setFeatureSettings('+JSON.stringify({...originalFeatures,captureShortcut:true})+')');
+  assert.equal(typeof (await api('window.go1.featureSettings()')).shortcutRegistered,'boolean');
+  await api('window.go1.setFeatureSettings('+JSON.stringify(originalFeatures)+')');
+  await api("document.getElementById('refreshAiTiming').click();true");
+  await until(()=>api("window.GO1Features.screenshots===true"));
+  await api("document.getElementById('featureForm').closest('section').scrollIntoView();true");
+  await screenshot('workspace-feature-settings');
+  // Real UI mask, not only invoking the backend gate.
+  await api("enablePresentationPrivacy().then(()=>true)");
+  assert.equal(await api("document.getElementById('materialList').textContent"),'');
+  assert.equal(await api("document.getElementById('cloudPassword').value"),'');
+  assert.equal(await api("document.getElementById('recordDetail').textContent"),'');
+  assert.equal(await api("window.go1.workspaceList().then(()=>false,()=>true)"),true);
+  await api("document.getElementById('exitPrivacyButton').click();true");
+  await until(() => api("!state.privacyActive && document.getElementById('materialList').textContent.includes('Release test resume')"));
+  const saved=await api('window.go1.workspaceList()');assert.equal(saved.roles[0].profile.answerLength,'detailed');assert.equal(saved.materials.length,1);assert.equal(saved.records.length,1);
+  await api("showWorkspaceView('settings');document.querySelector('.device-settings').scrollIntoView();true");
+  await screenshot('workspace-audio-settings');
+  assert.deepEqual(await api('window.__workspaceErrors'),[]);
+  await api("showWorkspaceView('home');true");
+  return {documentImports:["pdf","docx"],materials:1,roles:1,records:1,richTextSafe:true,privacyCleared:true,scope:'Actual renderer and preload; transcript fixture, no hardware audio'};
+}
+module.exports = { verifyWorkspace };

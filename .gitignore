@@ -14,3 +14,7 @@ build/native/
 
 __pycache__/
 *.pyc
+build/models/
+
+# Generated document parser runtime assets
+src/vendor/documents/

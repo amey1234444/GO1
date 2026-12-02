@@ -1,0 +1,13 @@
+# GO1 0.28 — website source and approved member access
+
+The website now lives in `website/` in the GO1 repository with a Node 22 Vercel adapter, lockfile and dedicated GitHub Actions checks. GitHub import in Vercel enables deployments after pushes; Vercel account linking and secrets are separate setup steps documented in `website/README.md`.
+
+The no-spend configuration uses a Gmail sender and capped email OTP delivery, persistent Redis for account state and atomic quotas, and GitHub Releases for existing DMG assets. SMS delivery is disabled. Optional S3/R2 supports migrated private release objects and short-lived signed downloads. Vercel Hobby is restricted to personal/non-commercial use; a commercial deployment cannot be promised as free on Vercel.
+
+Administrators can add member contacts, approve/reject/suspend accounts, configure cloud AI, and set optional per-member feature permissions. Email ownership is verified with expiring, attempt-limited, single-use OTPs. Protected requests check the current approval state, so rejection also blocks existing sessions. Passwords/API keys are not committed; provision the requested administrator password using the supplied hash-generation command and Vercel secrets.
+
+Approved members pair updated desktop apps with a two-minute one-time connection code. Desktop sessions are in memory for up to eight hours. Separately consenting users allow administrator feature restrictions while connected. Remote permissions restrict local choices; they cannot automatically turn locally disabled features on. Policies refresh every 30 seconds while idle and do not interrupt recordings. This is voluntary session management, not MDM enforcement.
+
+The administrator can allow explicitly invoked managed unattended installation. The Mac installer checks the account policy online and applies allowed initial feature defaults. A requested uninstall requires a native confirmation on the user's packaged Mac app, moves only the app bundle to Trash, and retains user data. Remote installation onto an unenrolled computer and Windows remote uninstall are not supported.
+
+Validation at preparation: 207 automated tests pass, application/website syntax checks pass, installer Bash syntax passes, website dependency audit reports no known vulnerabilities. The new website's Gmail delivery, Vercel routing, real Redis concurrency and the new managed Mac installer/Trash path still require configured-service/platform acceptance tests. Earlier v0.27 packaged results do not validate these v0.28 changes. Existing Sites deployment and previously downloaded DMGs remain unchanged.

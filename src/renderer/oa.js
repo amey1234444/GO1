@@ -1,16 +1,16 @@
 'use strict';
-// Same-window practice editor. No hidden polling, extra BrowserWindow or remote API.
+// Same-window practice editor. No hidden polling or extra BrowserWindow. AI requests use the explicitly selected provider.
 const oa = { image:null, original:null, crop:null, start:null, selecting:false, busy:false, running:false, epoch:0, requestId:null };
 let workspaceMode = 'interview';
 function oaStatus(text) { $('oaStatus').textContent=text; }
 function updateOaControls() {
-  const active=state.privacyActive || oa.busy || oa.running;
+  const active=state.privacyActive || oa.busy || oa.running || window.GO1Features?.screenshots===false;
   for(const id of ['oaCapture','oaImport','oaRefresh','oaDisplay']) $(id).disabled=active;
   for(const id of ['oaSave','oaClear','oaResetCrop']) $(id).disabled=active || !oa.image;
   $('oaApplyCrop').disabled=active || !oa.crop;
   $('oaAsk').disabled=active || !oa.image || !$('oaConsent').checked || $('oaModel').value.trim().length<1 || $('oaQuestion').value.trim().length<4;
   $('oaCancel').hidden=!oa.running;
-  $('oaModel').disabled=active; $('oaQuestion').disabled=active; $('oaConsent').disabled=active;
+  $('oaModel').disabled=active || window.GO1CloudMode==='cloud'; $('oaQuestion').disabled=active; $('oaConsent').disabled=active;
 }
 function selectWorkspaceMode(mode) {
   if (!['interview','oa'].includes(mode)) return;
@@ -20,7 +20,7 @@ function selectWorkspaceMode(mode) {
   workspaceMode=mode;
   $('interviewModePanel').hidden=mode!=='interview'; $('oaModePanel').hidden=mode!=='oa';
   for(const [id,value] of [['interviewModeTab','interview'],['oaModeTab','oa']]) {$(id).classList.toggle('active',mode===value);$(id).setAttribute('aria-selected',String(mode===value));}
-  $('workspaceModeStatus').textContent=mode==='oa'?'OA practice · explicit screenshots, local analysis, no automatic audio.':'Interview · live captions and optional permitted guidance.';
+  $('workspaceModeStatus').textContent=mode==='oa'?'OA practice · explicit screenshots, reviewed image analysis, no automatic audio.':'Interview · live captions and optional permitted guidance.';
   try{localStorage.setItem('go1-workspace-mode',mode);}catch{}
   if(mode==='oa') void refreshOaDisplays();
 }
@@ -102,10 +102,10 @@ $('oaSave').addEventListener('click',async()=>{try{if(await window.go1.saveImage
 for(const id of ['oaModel','oaQuestion','oaConsent'])$(id).addEventListener('input',updateOaControls);
 $('oaAsk').addEventListener('click',async()=>{
   if(!oa.image || oa.running || !$('oaConsent').checked || state.privacyActive)return;
-  const epoch=oa.epoch;oa.requestId=crypto.randomUUID();oa.running=true;updateOaControls();$('oaAnswer').textContent='';$('oaAnswer').hidden=false;oaStatus('Analysing with your local vision model…');
+  const epoch=oa.epoch;oa.requestId=crypto.randomUUID();oa.running=true;updateOaControls();$('oaAnswer').textContent='';$('oaAnswer').hidden=false;oaStatus('Analysing with your selected AI service…');
   try{const answer=await window.go1.analyseImage({requestId:oa.requestId,dataUrl:oaPng(),model:$('oaModel').value.trim(),question:$('oaQuestion').value,permitted:$('oaConsent').checked});
-    if(epoch!==oa.epoch || state.privacyActive)return;$('oaAnswer').textContent=answer;oaStatus('Analysis complete. Verify the interpretation and reasoning.');
-  }catch(error){if(epoch===oa.epoch && !state.privacyActive)oaStatus(error.message+' Check that the installed model supports images.');}
+    if(epoch!==oa.epoch || state.privacyActive)return;window.GO1RichText.render($('oaAnswer'),answer);oaStatus('Analysis complete. Verify the interpretation and reasoning.');
+  }catch(error){if(epoch===oa.epoch && !state.privacyActive)oaStatus(error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));}
   finally{if(epoch===oa.epoch){oa.running=false;updateOaControls();}}
 });
 $('oaCancel').addEventListener('click',async()=>{oa.epoch++;oa.requestId=null;oa.running=false;await window.go1.cancelImageAnalysis();oaStatus('Analysis cancelled; any partial answer remains for review.');updateOaControls();});

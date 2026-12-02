@@ -1,6 +1,7 @@
 'use strict';
 const el = id => document.getElementById(id);
 let currentSessionId = null, compact = false, allowed = false, busy = false, requesting = false;
+let lastGuidance = null;
 function updateAsk() {
   el('ask').disabled = !allowed || busy || requesting || el('questionInput').value.trim().length < 4;
   el('ask').textContent = busy || requesting ? 'Thinking…' : 'Ask AI ↗';
@@ -41,7 +42,10 @@ window.go1Companion.onSnapshot(snapshot => {
   el('transcript').classList.toggle('empty', !snapshot.transcript);
   el('question').hidden = !snapshot.question;
   el('question').textContent = snapshot.question || '';
-  el('guidance').textContent = snapshot.guidance || 'A little clarity, right when you need it.\nAsk about your conversation below.';
+  const guidance = snapshot.guidance || 'A little clarity, right when you need it.\nAsk about your conversation below.';
+  // Audio-level snapshots do not change the answer. Avoid reparsing and rebuilding
+  // a long Markdown answer for every level update while capture is running.
+  if (guidance !== lastGuidance) { window.GO1RichText.render(el('guidance'), guidance); lastGuidance = guidance; }
   el('guidance').classList.toggle('empty', !snapshot.guidance);
   el('guidanceStatus').textContent = snapshot.status || 'Ask a question when you need a hand.';
   updateAsk();
