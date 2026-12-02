@@ -53,6 +53,9 @@ async function boot(preferences = {}, overrides = {}) {
   const requireMock = name => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
     if (name === 'electron') return electron;
+    // This fixture simulates Darwin even when CI runs on Windows.
+    // Keep its filesystem semantics aligned with the mocked platform.
+    if (name === 'node:path') return path.posix;
     if (name === 'node:fs/promises') return {
       readFile: async file => file.endsWith('settings.json') ? JSON.stringify(preferences) : '{}',
       writeFile: async (file, text) => writes.push(JSON.parse(text)), rename: async () => {}, access: async () => {}

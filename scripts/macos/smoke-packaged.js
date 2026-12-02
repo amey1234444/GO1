@@ -134,7 +134,7 @@ async function main() {
   report.installCopy = { method: 'explicit bundled unattended installer', signatureVerified: true, finderQuarantineTested: false };
   const native = await fs.realpath(path.join(bundle, 'Contents/Resources/native/bin'));
   report.appVersion = (await run('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(bundle, 'Contents/Info.plist')])).stdout.trim();
-  const ollama = await launch('ollama', ['serve'], 'ollama', { ...process.env, OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MODELS: path.join(temp, 'ollama-models') });
+  const ollama = await launch('ollama', ['serve'], 'ollama', { ...process.env, OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MODELS: path.join(temp, 'ollama-models'), OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_NUM_PARALLEL: '1' });
   await record('Local AI runtime and model', async () => {
     const version = await until(() => json('http://127.0.0.1:11434/api/version'), 60000);
     assert.equal(ollama.exitCode, null);
@@ -452,9 +452,19 @@ async function main() {
   await record('Real local vision model receives the reviewed crop', async () => {
     // Moondream on Ollama 0.40.16 stops at EOS even outside GO1.
     // Keep a real image/semantic assertion using LLaVA; never accept empty output.
-    const visionModel='llava:7b';
-    await run('ollama',['pull',visionModel],{timeout:900000,maxBuffer:32*1024*1024,env:{...process.env,OLLAMA_HOST:'127.0.0.1:11434'}});
-    await inputPage.evaluate("document.getElementById('oaModel').value='llava:7b';document.getElementById('oaQuestion').value='What color is the large square in this image? Keep the answer short.';document.getElementById('oaConsent').checked=true;updateOaControls();document.getElementById('oaAsk').click();true");
+    const visionBase='llava:7b',visionModel='go1-smoke-vision:latest';
+    await run('ollama',['pull',visionBase],{timeout:900000,maxBuffer:32*1024*1024,env:{...process.env,OLLAMA_HOST:'127.0.0.1:11434'}});
+    // GitHub's 7 GiB virtual Metal device falls back to CPU attention while
+    // retaining GPU allocations. Use explicit CPU inference for this fixture;
+    // production model selection and deadlines remain unchanged.
+    const modelfile=path.join(temp,'Vision.Modelfile');
+    await fs.writeFile(modelfile,`FROM ${visionBase}\nPARAMETER num_gpu 0\nPARAMETER num_ctx 2048\nPARAMETER num_batch 128\n`);
+    await run('ollama',['create',visionModel,'-f',modelfile],{timeout:120000,env:{...process.env,OLLAMA_HOST:'127.0.0.1:11434'}});
+    const warmStarted=Date.now();
+    const warm=await fetch('http://127.0.0.1:11434/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:visionModel,stream:false,keep_alive:'10m'}),signal:AbortSignal.timeout(300000)});
+    assert.equal(warm.ok,true,'Vision model warm-up must succeed');assert.equal((await warm.json()).done,true);
+    report.visionRuntime={base:visionBase,model:visionModel,numGpu:0,numCtx:2048,numBatch:128,warmupMs:Date.now()-warmStarted,scope:'CI virtual hardware; not physical Mac latency'};
+    await inputPage.evaluate("document.getElementById('oaModel').value='go1-smoke-vision:latest';document.getElementById('oaQuestion').value='What color is the large square in this image? Keep the answer short.';document.getElementById('oaConsent').checked=true;updateOaControls();document.getElementById('oaAsk').click();true");
     await until(async()=>!(await inputPage.evaluate('oa.running')),420000);
     const result=await inputPage.evaluate("({answer:document.getElementById('oaAnswer').textContent,status:document.getElementById('oaStatus').textContent})");
     report.visionResult = result;
