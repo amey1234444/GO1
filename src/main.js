@@ -505,7 +505,8 @@ ipcMain.handle('go1:live-start', async (event, options = {}) => {
   const sessionId = randomUUID();
   liveId = sessionId;
   captureDiagnostics = new CaptureDiagnostics({ source: audioSource });
-  liveSession = new VadLiveSession({
+  const LiveSession=audioSource==='both'?require('./transcription/source-live').SourceLiveSession:VadLiveSession;
+  liveSession = new LiveSession({
     language,
     latencyMode,
     sensitivity: options.sensitivity === 'quiet' ? 'quiet' : 'balanced',
@@ -549,14 +550,16 @@ ipcMain.on('go1:live-input-state', (event, { id, state } = {}) => {
   companionState.inputState = state; publishCompanion();
 });
 
-ipcMain.on('go1:live-frame', (event, { id, pcm } = {}) => {
+ipcMain.on('go1:live-frame', (event, { id, pcm, source } = {}) => {
   if (!ownWindow(event) || privacyGate.paused || !liveSession || !captureDiagnostics || id !== liveId) return;
   try {
     // Normalize Int16Array from AudioWorklet to PCM16 bytes required by VAD.
-    const bytes = captureDiagnostics.ingest(pcm);
-    liveSession.append(bytes);
-    if (captureDiagnostics.shouldPublish() && mainWindow && !mainWindow.isDestroyed()) {
-      const health = captureDiagnostics.snapshot();
+    let diagnostics=captureDiagnostics;
+    if(captureDiagnostics.source==='both'){if(!['microphone','system'].includes(source))throw Error('Invalid audio source frame.');captureDiagnostics.channels ||= new Map();if(!captureDiagnostics.channels.has(source))captureDiagnostics.channels.set(source,new CaptureDiagnostics({source}));diagnostics=captureDiagnostics.channels.get(source);}
+    const bytes = diagnostics.ingest(pcm);
+    liveSession.append(bytes,source);
+    if (diagnostics.shouldPublish() && mainWindow && !mainWindow.isDestroyed()) {
+      const health = diagnostics.snapshot();
       if (companionState) { companionState.audioLevel = health.rms; publishCompanion(); }
       mainWindow.webContents.send('go1:audio-health', { id, health });
     }
@@ -736,6 +739,8 @@ async function generateConfiguredGuidance(options){
 }
 
 // Workspace data never accepts filesystem paths from the renderer.
+let importingDocument=false;
+ipcMain.handle('go1:document-import',async(event,payload)=>{onlyApp(event);const ticket=privacyGate.ticket();if(importingDocument||liveSession||liveStarting||activeController)throw new Error('Finish processing before importing a document.');importingDocument=true;try{return await require('./documents/import').importDocument(payload,{BrowserWindow,validate:()=>privacyGate.validate(ticket)});}finally{importingDocument=false;}});
 ipcMain.handle('go1:workspace-list', async event => {
   onlyApp(event); const ticket = privacyGate.ticket();
   const result = await getWorkspaceStore().snapshot(); privacyGate.validate(ticket); return result;
@@ -806,7 +811,8 @@ ipcMain.handle('go1:coach-cancel', event => {
 });
 
 // Explicitly triggered and visible: authorized AI assistance during a consented meeting.
-// Never automatically answer incoming audio or run while presentation privacy is active.
+// Guidance requires session consent; automatic scheduling is separately opt-in.
+// Never run while presentation privacy is active.
 ipcMain.handle('go1:assist-generate', async (event, { question, context } = {}) => {
   onlyApp(event);
   return generateSessionGuidance({ question, context });

@@ -1,8 +1,9 @@
 'use strict';
 (function(root) {
-  const owners = new WeakMap();
+  const owners = new WeakMap(), inputs=new WeakMap();
   function release(stream) {
     if (!stream) return;
+    inputs.delete(stream);
     const cleanup = owners.get(stream); owners.delete(stream);
     if (cleanup) cleanup(); else stream.getTracks().forEach(track => track.stop());
   }
@@ -27,8 +28,8 @@
         if (!microphone.getAudioTracks().some(track => track.readyState === 'live')) throw new Error('The selected microphone is unavailable.');
       }
       if (source !== 'both') { owners.set(streams[0],cleanup); return streams[0]; }
-      // Independent input capture, mixed into a single bounded mono speech stream.
-      // This is not channel-separated diarization. No monitoring to speakers.
+      // Record-first uses the mono mix; live capture consumes channels() independently.
+      // Source labels are not speaker identification. No monitoring to speakers.
       mixer = new AudioContextImpl();
       const destination = mixer.createMediaStreamDestination();
       for (const input of streams) {
@@ -37,6 +38,7 @@
       }
       await mixer.resume(); check();
       const output = destination.stream;
+      inputs.set(output,[{source:'system',stream:streams[0]},{source:'microphone',stream:streams[1]}]);
       for (const input of streams) for (const track of input.getAudioTracks()) track.addEventListener('ended', () => {
         for (const mixed of output.getAudioTracks()) { mixed.stop(); mixed.dispatchEvent(new Event('ended')); }
         release(output);
@@ -45,6 +47,6 @@
       return output;
     } catch (error) { cleanup(); throw error; }
   }
-  const api = { acquire, release };
+  const api = { acquire, release, channels: stream => inputs.get(stream)||[] };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.GO1Capture = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

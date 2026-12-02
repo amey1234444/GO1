@@ -11,10 +11,27 @@ let coachRunning = false;
 let assistRunning = false;
 let assistRequestEpoch = 0;
 let assistQuestionEdited = false;
+const automaticGate = new window.AutomaticAnswerGate();
+let automaticTimer;
+function cancelAutomatic() { clearTimeout(automaticTimer); automaticTimer = null; }
+function scheduleAutomatic(question) {
+  cancelAutomatic();
+  if (!$('automaticAnswers').checked) return;
+  const id = state.liveId;
+  automaticTimer = setTimeout(() => {
+    automaticTimer = null;
+    if (id !== state.liveId || !state.recording || state.stopping || state.privacyActive ||
+        assistRunning || assistQuestionEdited || !$('automaticAnswers').checked ||
+        !$('assistConsent').checked || $('assistQuestion').value !== question) return;
+    if (automaticGate.claim(question)) $('assistGenerate').click();
+    else $('assistStatus').textContent = 'Automatic guidance paused: duplicate question, cooldown, or session limit. Manual guidance remains available.';
+  }, 1600);
+}
 
 function updateAssistAvailability() {
   const live = !state.privacyActive && Boolean(state.liveId) && state.recording && !state.stopping;
   const permitted = $('assistConsent').checked;
+  $('automaticAnswers').disabled = !permitted || state.privacyActive || state.stopping || window.GO1Features?.liveGuidance === false;
   $('assistConsent').disabled = state.recording || state.starting || state.privacyActive || window.GO1Features?.liveGuidance===false;
   $('showCompanionButton').disabled = !live || state.privacyActive;
   $('assistQuestion').disabled = !live || state.privacyActive;
@@ -22,6 +39,7 @@ function updateAssistAvailability() {
   $('assistCancel').hidden = !assistRunning;
 }
 function resetLiveAssist(reason = 'Start a live session and enable permitted guidance.') {
+  cancelAutomatic();automaticGate.reset();
   assistRequestEpoch++;
   assistRunning = false;
   assistQuestionEdited = false;
@@ -37,7 +55,10 @@ function updateAssistCandidate(result) {
   if (candidate.text && candidate.detected) {
     $('assistQuestion').value = candidate.text;
     void window.go1.setCompanionQuestion(candidate.text).catch(() => {});
-    $('assistStatus').textContent = 'Possible question recognized. Review it and request help only if authorized.';
+    $('assistStatus').textContent = $('automaticAnswers').checked?'Question detected. Automatic guidance scheduled.':'Possible question recognized. Review it and request help only if authorized.';
+    scheduleAutomatic(candidate.text);
+  } else {
+    cancelAutomatic();
   }
   updateAssistAvailability();
 }
@@ -219,7 +240,7 @@ function renderResult(result, live = false) {
   for (const segment of [...result.segments, ...(live ? result.provisional || [] : [])]) {
     const row = document.createElement('div'); row.className = 'segment' + (live && (result.provisional || []).includes(segment) ? ' provisional' : '');
     const time = document.createElement('time'); time.textContent = formatClock(segment.startMs); time.setAttribute('datetime', `PT${segment.startMs / 1000}S`);
-    const text = document.createElement('p'); text.textContent = segment.text;
+    const text = document.createElement('p'); text.textContent = (segment.speaker?'['+segment.speaker+'] ':'')+segment.text;
     row.append(time, text); list.appendChild(row);
   }
   $('copyButton').disabled = !result.text;
@@ -271,19 +292,7 @@ async function startLive(stream) {
     const context = new AudioContext();
     state.audioContext = context;
     await context.audioWorklet.addModule('./pcm-worklet.js');
-    const source = context.createMediaStreamSource(stream);
-    const processor = new AudioWorkletNode(context, 'go1-pcm16-resampler');
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    source.connect(processor).connect(gain).connect(context.destination);
-    state.worklet = processor;
-    state.workletSource = source;
-    state.silenceGain = gain;
-    processor.port.onmessage = event => {
-      if (state.privacyActive || id !== state.liveId) return;
-      if (event.data?.type === 'level') { renderAudioLevel(event.data.rms); return; }
-      if (event.data?.type === 'pcm') window.go1.sendLiveChunk(id, event.data.bytes);
-    };
+    wireLiveSources(stream,id);
     watchLiveInput(state.stream, id);
     context.onstatechange = () => {
       if (state.liveId !== id || state.stopping || state.privacyActive) return;
@@ -301,10 +310,41 @@ async function startLive(stream) {
   }
 }
 
+function createLiveNodes(stream, id) {
+  const context = state.audioContext;
+  const channels = window.GO1Capture.channels(stream);
+  const inputs = channels.length ? channels : [{ stream, source: undefined }];
+  const nodes = [];
+  try {
+    for (const input of inputs) {
+      const source = context.createMediaStreamSource(new MediaStream(input.stream.getAudioTracks()));
+      const processor = new AudioWorkletNode(context, 'go1-pcm16-resampler');
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      processor.port.onmessage = event => {
+        if (state.privacyActive || id !== state.liveId) return;
+        if (event.data?.type === 'level') { renderAudioLevel(event.data.rms); return; }
+        if (event.data?.type === 'pcm') window.go1.sendLiveChunk(id, event.data.bytes, input.source);
+      };
+      nodes.push({ source, processor, gain });
+    }
+    return nodes;
+  } catch (error) { disconnectNodes(nodes); throw error; }
+}
+function connectLiveNodes(nodes) {
+  for (const node of nodes) node.source.connect(node.processor).connect(node.gain).connect(state.audioContext.destination);
+  state.liveNodes = nodes;
+  state.worklet = nodes[0]?.processor;
+  state.workletSource = nodes[0]?.source;
+  state.silenceGain = nodes[0]?.gain;
+}
+function wireLiveSources(stream, id) { connectLiveNodes(createLiveNodes(stream, id)); }
+function disconnectNodes(nodes) {
+  for (const node of nodes || []) { node.source.disconnect(); node.processor.disconnect(); node.gain.disconnect(); }
+}
+function disconnectLiveNodes() { disconnectNodes(state.liveNodes); state.liveNodes = []; }
 async function flushLiveAudio() {
-  const processor = state.worklet;
-  if (!processor) return;
-  await new Promise(resolve => {
+  await Promise.all((state.liveNodes||[]).map(({processor})=>new Promise(resolve => {
     const oldHandler = processor.port.onmessage;
     let done = false;
     const finish = () => { if (done) return; done = true; clearTimeout(timeout); processor.port.onmessage = oldHandler; resolve(); };
@@ -314,10 +354,12 @@ async function flushLiveAudio() {
     };
     const timeout = setTimeout(finish, 1000);
     processor.port.postMessage({ type: 'flush' });
-  });
+  })));
 }
 
 async function cleanupLive() {
+  disconnectLiveNodes();
+  cancelAutomatic();$('automaticAnswers').checked=false;
   $('reconnectAudioButton').hidden = true;
   if (state.audioContext) state.audioContext.onstatechange = null;
   state.workletSource?.disconnect();
@@ -371,24 +413,31 @@ async function reconnectLiveAudio() {
   const id = state.liveId;
   state.reconnecting = true;
   $('reconnectAudioButton').disabled = true;
-  let replacement, source;
+  let replacement, replacementNodes, previousNodes;
   try {
     replacement = await acquireCaptureStream();
     if (state.liveId !== id || state.stopping || state.privacyActive || !state.audioContext) throw new Error('Recording was cancelled.');
-    source = state.audioContext.createMediaStreamSource(new MediaStream(replacement.getAudioTracks()));
-    source.connect(state.worklet);
+    replacementNodes = createLiveNodes(replacement, id);
+    await flushLiveAudio();
+    if (state.liveId !== id || state.stopping || state.privacyActive || !state.audioContext) throw new Error('Recording was cancelled.');
+    previousNodes = state.liveNodes;
+    disconnectLiveNodes();
+    connectLiveNodes(replacementNodes);
     await state.audioContext.resume();
     if (state.liveId !== id || state.stopping || state.privacyActive) throw new Error('Recording was cancelled.');
     const previous = state.stream;
-    state.workletSource?.disconnect();
-    state.workletSource = source;
+
     state.stream = replacement;
     watchLiveInput(replacement, id);
     window.GO1Capture.release(previous);
-    replacement = null; source = null;
+    replacement = null; replacementNodes = null; previousNodes = null;
     hideError(); notifyInput(currentInputState()); setStatus('Audio reconnected. Session continues.', 'active');
   } catch (error) {
-    source?.disconnect(); window.GO1Capture.release(replacement);
+    disconnectNodes(replacementNodes);
+    window.GO1Capture.release(replacement);
+    if (previousNodes && !state.privacyActive && !state.stopping && state.liveId === id && state.audioContext) {
+      connectLiveNodes(previousNodes);
+    }
     if (!state.privacyActive && state.liveId === id) showError(error);
   } finally {
     state.reconnecting = false;
@@ -692,8 +741,9 @@ async function saveStudioProfile() {
   $('studioStatus').textContent = `Saved ${result.role} context locally.`;
   return result;
 }
-$('assistConsent').addEventListener('change', updateAssistAvailability);
-$('assistQuestion').addEventListener('input', () => { assistQuestionEdited = true; updateAssistAvailability(); void window.go1.setCompanionQuestion($('assistQuestion').value).catch(() => {}); });
+$('assistConsent').addEventListener('change', () => { cancelAutomatic(); if (!$('assistConsent').checked) $('automaticAnswers').checked = false; updateAssistAvailability(); });
+$('automaticAnswers').addEventListener('change', () => { cancelAutomatic(); if (!$('automaticAnswers').checked) void window.go1.cancelLiveGuidance().catch(() => {}); });
+$('assistQuestion').addEventListener('input', () => { assistQuestionEdited = true; cancelAutomatic(); updateAssistAvailability(); void window.go1.setCompanionQuestion($('assistQuestion').value).catch(() => {}); });
 $('showCompanionButton').addEventListener('click', async () => {
   if (!state.recording || state.privacyActive) return;
   try { await window.go1.showCompanion(); } catch (error) { $('assistStatus').textContent = String(error.message || error); }
@@ -722,6 +772,7 @@ $('assistGenerate').addEventListener('click', async () => {
   }
 });
 $('assistCancel').addEventListener('click', () => {
+  cancelAutomatic();$('automaticAnswers').checked=false;
   assistRequestEpoch++;
   assistRunning = false;
   void window.go1.cancelLiveGuidance();

@@ -60,6 +60,7 @@ if (process.platform === 'darwin' && !signing) {
 }
 module.exports = {
   packagerConfig,
+  hooks: { generateAssets: async () => { require('./scripts/prepare-document-assets'); } },
   makers: [
     { name: '@electron-forge/maker-dmg', platforms: ['darwin'], config: { format: 'UDBZ', additionalDMGOptions:{window:{size:{width:640,height:600}}}, contents: options => [
       {x:192,y:344,type:'file',path:options.appPath}, {x:448,y:344,type:'link',path:'/Applications'},

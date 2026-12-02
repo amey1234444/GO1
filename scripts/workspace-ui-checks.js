@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 async function verifyWorkspace(api, until, screenshot = async () => {}) {
   await until(() => api("Boolean(window.GO1Library && window.GO1RichText && document.querySelector('#materialChoices p'))"));
+  for(const [name,bytes] of [['fixture.pdf',require('../test/document-fixtures').pdf()],['fixture.docx',require('../test/document-fixtures').docx()]]){const extracted=await api(`window.go1.importDocument({name:${JSON.stringify(name)},bytes:Uint8Array.from(atob(${JSON.stringify(bytes.toString('base64'))}),x=>x.charCodeAt(0)).buffer})`);assert.match(extracted,/GO1.*document test/);if(name.endsWith('.docx'))assert.match(extracted,/नमस्ते/);}
   const errors = await api(`(async () => {
     window.__workspaceErrors=[]; window.addEventListener('error',e=>window.__workspaceErrors.push(e.message));
     showWorkspaceView('materials'); document.getElementById('newMaterial').click();
@@ -57,6 +58,6 @@ async function verifyWorkspace(api, until, screenshot = async () => {}) {
   await screenshot('workspace-audio-settings');
   assert.deepEqual(await api('window.__workspaceErrors'),[]);
   await api("showWorkspaceView('home');true");
-  return {materials:1,roles:1,records:1,richTextSafe:true,privacyCleared:true,scope:'Actual renderer and preload; transcript fixture, no hardware audio'};
+  return {documentImports:["pdf","docx"],materials:1,roles:1,records:1,richTextSafe:true,privacyCleared:true,scope:'Actual renderer and preload; transcript fixture, no hardware audio'};
 }
 module.exports = { verifyWorkspace };

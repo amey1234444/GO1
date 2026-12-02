@@ -8,7 +8,7 @@ const [bundle, dmg, assessmentFile] = process.argv.slice(2);
 if (!bundle || !dmg || !assessmentFile) throw new Error('Usage: package-report.js APP DMG ASSESSMENT_JSON');
 const archive = path.join(bundle, 'Contents/Resources/app.asar');
 const entries = asar.listPackage(archive);
-for (const required of ['/package.json', '/src/main.js', '/src/preload.js', '/src/renderer/index.html']) {
+for (const required of ['/package.json', '/src/main.js', '/src/preload.js', '/src/renderer/index.html', '/src/vendor/documents/pdf.mjs', '/src/vendor/documents/pdf.worker.mjs', '/src/vendor/documents/mammoth.js']) {
   if (!entries.includes(required)) throw new Error(`Missing runtime file: ${required}`);
 }
 const unexpected = entries.filter(name => !/^\/(?:src(?:\/|$)|package\.json$|LICENSE(?:\.[^/]*)?$)/.test(name));

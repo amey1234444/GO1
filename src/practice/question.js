@@ -2,8 +2,9 @@
 
 /** A transparent, user-triggered coaching tool for calls where assistance is permitted. */
 function suggestQuestion(result) {
-  const segments = Array.isArray(result?.segments) ? result.segments : [];
-  const raw = segments.length ? segments.slice(-8).map(s => s.text || '').join(' ') : String(result?.text || '');
+  const all=Array.isArray(result?.segments)?result.segments:[];
+  const separated=all.some(s=>s.source);const segments=separated?all.filter(s=>s.source==='system'):all;
+  const raw = segments.length ? segments.slice(-8).map(s => s.text || '').join(' ') : String(separated?'':result?.text || '');
   const text = raw.replace(/\s+/g, ' ').trim().slice(-1600);
   if (!text) return { text: '', detected: false };
   const sentences = text.match(/[^.?!。؟]+[.?!。؟]?/gu) || [text];

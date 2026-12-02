@@ -26,7 +26,7 @@ The [full GO Client package study](docs/GO_CLIENT_FULL_PACKAGE_STUDY.md) include
 
 ## v0.20 — deeper GO Client audit and live Mac presentation
 
-The native module/import audit and Electron framework comparison are documented in [GO_CLIENT_STEALTH_AUDIT_V020.md](docs/GO_CLIENT_STEALTH_AUDIT_V020.md). GO1 now uses Electron 43.3.0, matching the supplied DMG, and supports a saved live-session Dock-hiding preference with workspace recovery. Capture protection remains separate and leaves transcription/AI running. Universal meeting invisibility is not claimed.
+The native module/import audit and Electron framework comparison are documented in [GO_CLIENT_STEALTH_AUDIT_V020.md](docs/GO_CLIENT_STEALTH_AUDIT_V020.md). GO1 now uses the patched Electron 43.8.13 runtime and supports a saved live-session Dock-hiding preference with workspace recovery. Capture protection remains separate and leaves transcription/AI running. Universal meeting invisibility is not claimed.
 
 **[Download v0.20.0 Apple Silicon DMG](https://github.com/amey1234444/GO1/actions/runs/45053065905/artifacts/14765379908)** · [Mac installation guide](docs/INSTALL_MAC.md) · [Screenshots, hashes and validation](docs/GO_CLIENT_STEALTH_AUDIT_V020.md#validation-and-download). Extract the downloaded artifact ZIP to get **GO1-0.20.0-arm64.dmg**; do not rename the ZIP. The unsigned/not-notarized preview passed 111 tests, all 13 packaged-app stages and both native capture experiments. Real speech/AI processing and Dock restoration passed; microphone hardware and remote meeting receivers remain unverified.
 

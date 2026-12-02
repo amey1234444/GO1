@@ -13,7 +13,7 @@ function prepareReview(input) {
     const startMs = Number(segment.startMs);
     const endMs = Number(segment.endMs);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs < startMs || endMs > 86400000) throw new Error('Invalid timestamps.');
-    return { startMs, endMs, text: segment.text };
+    return { startMs, endMs, text: segment.text,...(['microphone','system'].includes(segment.source)?{source:segment.source,speaker:segment.source==='microphone'?'Microphone':'System audio'}:{}) };
   });
   return {
     text, segments: safeSegments,

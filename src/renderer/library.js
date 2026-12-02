@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  let data = { roles: [], materials: [], records: [] }, selected = [], epoch = 0;
+  let data = { roles: [], materials: [], records: [] }, selected = [], epoch = 0, importEpoch = 0;
   const busy = () => state.privacyActive || state.recording || state.starting || state.stopping || state.busy;
   const node = (tag, content, cls) => { const n = document.createElement(tag); if (content !== undefined) n.textContent = content; if (cls) n.className = cls; return n; };
   const status = message => { if (!state.privacyActive) $('libraryStatus').textContent = message; };
@@ -43,7 +43,7 @@
     if (!data.materials.length) box.append(node('p', 'Add resume details or knowledge notes from Resumes & knowledge.'));
   }
   function editMaterial(row) {
-    requireIdle(); $('materialForm').hidden = false;
+    requireIdle(); importEpoch++; $('materialForm').hidden = false;
     $('materialId').value = row?.id || ''; $('materialTitle').value = row?.title || ''; $('materialType').value = row?.type || 'resume'; $('materialText').value = row?.text || ''; $('materialFile').value = ''; $('materialTitle').focus();
   }
   function render() {
@@ -81,12 +81,16 @@
   window.GO1Library = Object.freeze({ selectedIds: () => [...selected] });
   window.addEventListener('go1-profile-loaded', event => { selected = [...(event.detail?.materialIds || [])]; renderChoices(); });
   $('newMaterial').addEventListener('click', () => action(() => editMaterial()));
-  $('cancelMaterial').addEventListener('click', () => { $('materialForm').reset(); $('materialForm').hidden = true; });
+  $('cancelMaterial').addEventListener('click', () => { importEpoch++; $('materialForm').reset(); $('materialForm').hidden = true; });
   $('materialFile').addEventListener('change', () => action(async ticket => {
     requireIdle(); const file = $('materialFile').files[0]; if (!file) return;
-    if (!/\.(txt|md)$/i.test(file.name) || file.size > 100000) throw new Error('Choose a TXT or Markdown file up to 100 KB. Paste extracted text for other formats.');
-    const text = await file.text(); if (ticket !== epoch) return;
-    if (text.includes('\0')) throw new Error('This file is not plain text.');
+    const importTicket = ++importEpoch;
+    if (file.size > 8 * 1024 * 1024) throw new Error('Choose a document up to 8 MB.');
+    status('Extracting document text locally…');
+    const text = await window.go1.importDocument({ name: file.name, bytes: await file.arrayBuffer() });
+    if (ticket !== epoch || importTicket !== importEpoch) return;
+    requireIdle();
+    status('Review the extracted text before saving. Scanned PDF images require OCR.');
     $('materialText').value = text; if (!$('materialTitle').value) $('materialTitle').value = file.name;
   }));
   $('materialForm').addEventListener('submit', event => { event.preventDefault(); void action(async ticket => {
@@ -108,7 +112,7 @@
   $('recordSearch').addEventListener('input', renderRecords);
   window.addEventListener('go1-workspace-view', () => { if (!state.privacyActive) renderChoices(); });
   window.addEventListener('go1-workspace-mask', () => {
-    epoch++; data = { roles: [], materials: [], records: [] }; selected = [];
+    epoch++; importEpoch++; data = { roles: [], materials: [], records: [] }; selected = [];
     for (const id of ['materialList','roleList','recordList','recordDetail','materialChoices']) $(id).replaceChildren();
     $('materialForm').reset(); $('materialForm').hidden = true; $('recordDetail').hidden = true;
     for (const id of ['roleName','recordTitle','recordSearch']) $(id).value = '';

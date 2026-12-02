@@ -316,6 +316,21 @@ async function main() {
     await until(async () => (await api('window.go1.captureProtectionInfo()')).presentation.dockVisible === true);
     return result;
   });
+  await record('Both live audio sources retain independent transcript labels', async () => {
+    const sourceId = await api("window.go1.startLive({language:'en', audioSource:'both'})");
+    try {
+      await api(`(() => { const bytes=Uint8Array.from(atob(${JSON.stringify(pcmBase64)}), c=>c.charCodeAt(0)); const pcm=new Int16Array(bytes.buffer); for(let offset=0;offset<pcm.length;offset+=3200) for(const source of ['microphone','system']) window.go1.sendLiveChunk(${JSON.stringify(sourceId)},pcm.slice(offset,offset+3200),source); for(const source of ['microphone','system']) window.go1.sendLiveChunk(${JSON.stringify(sourceId)},new Int16Array(16000),source); return true; })()`);
+      await until(async () => {
+        const update = await api('window.qaUpdates.at(-1)');
+        return update?.id === sourceId && ['microphone','system'].every(source => update.result.segments.some(segment => segment.source === source && /deployment/i.test(segment.text)));
+      }, 120000);
+      const result = await api(`window.go1.stopLive(${JSON.stringify(sourceId)})`);
+      for (const source of ['microphone','system']) checkWords(result.segments.filter(segment => segment.source === source).map(segment => segment.text).join(' '));
+      assert.equal(result.sourceSeparated, true);
+      assert.match(result.text, /\[Microphone\]/); assert.match(result.text, /\[System audio\]/);
+      return { sources: ['microphone','system'], segments: result.segments.length, sourceAttributionOnly: true };
+    } finally { await api(`window.go1.cancelLive(${JSON.stringify(sourceId)})`).catch(() => {}); }
+  });
   await record('Imported audio runs bundled FFprobe, FFmpeg and Whisper CLI', async () => {
     const result = await api(`window.go1.transcribe({bytes:Uint8Array.from(atob(${JSON.stringify(wavBase64)}),c=>c.charCodeAt(0)),language:'en'})`);
     checkWords(result.text); report.batchTranscript = result; return result;
